@@ -646,10 +646,17 @@ def safe_refresh_after_sync(changed_ids=None):
         return {"error": str(e)[:300]}
 
 
-def refresh_details(changed_ids=None, backfill=True):
-    """给手动「补抓详情」入口用：抓完详情顺带刷新商品块与向量。"""
+def refresh_details(changed_ids=None, backfill=True, limit=None):
+    """给手动「补抓详情」入口用：抓完详情顺带刷新商品块与向量。
+
+    limit 由调用方决定：自动同步沿用 details.MAX_PER_RUN 防止一次打太多请求，
+    手动「强制重抓全部」按实际在售数量放开，否则按钮名不副实（只能抓前 120 张）。
+    """
     from . import details
-    res = {"details": details.refresh(changed_ids=changed_ids, backfill=backfill)}
+    kw = {"changed_ids": changed_ids, "backfill": backfill}
+    if limit:
+        kw["limit"] = limit
+    res = {"details": details.refresh(**kw)}
     res["index"] = rebuild_products()
     from . import embed
     if embed.enabled():

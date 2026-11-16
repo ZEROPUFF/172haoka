@@ -290,7 +290,8 @@ def refresh_product_details(force_all: bool = False):
         finally:
             conn.close()
     try:
-        return {"ok": True, **chunk_svc.refresh_details(changed_ids=ids)}
+        return {"ok": True, **chunk_svc.refresh_details(
+            changed_ids=ids, limit=len(ids) if ids else None)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
