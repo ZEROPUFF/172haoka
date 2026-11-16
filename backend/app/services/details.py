@@ -130,7 +130,7 @@ def save(conn, product_id, secs):
     old = conn.execute("SELECT content_hash FROM product_details WHERE product_id=?",
                        (product_id,)).fetchone()
     if old and old["content_hash"] == h:
-        return "same"
+        return "unchanged"       # 与 refresh() 的统计键一致，别改回 "same"
     conn.execute(
         "INSERT INTO product_details(product_id, sections, raw_text, content_hash, fetched_at) "
         "VALUES (?,?,?,?,?) "
