@@ -132,6 +132,7 @@ def sync_stream():
 
         inserted = updated = unchanged = 0
         changes = []  # 字段级变更流水，最后写入 product_changes
+        touched = set()  # 本次新增/改动的商品：详情要强制重抓
         for rec in recs:
             pid = rec["product_id"]
             rec["first_seen"] = existing.get(pid) or ts
@@ -145,6 +146,7 @@ def sync_stream():
                 conn.execute("INSERT INTO products(%s) VALUES(%s)" % (cols, placeholders),
                              [rec[c] for c in _COLUMNS])
                 inserted += 1
+                touched.add(pid)
             else:
                 # disable_area 两个接口格式不同（'济南市' vs 全量长串），更新时沿用库内值，
                 # 避免 products 通道写的权威值被本通道冲掉；库内为空才采用本通道的值。
@@ -158,6 +160,7 @@ def sync_stream():
                     vals = [rec[c] for c in _COLUMNS if c != "product_id"] + [pid]
                     conn.execute("UPDATE products SET %s WHERE product_id=?" % sets, vals)
                     updated += 1
+                    touched.add(pid)
                 else:
                     # 数据未变：仍刷新 last_seen、H5 链接（域名可能轮换）与 raw_json（详情源），
                     # 并把来源标记归到本通道（下架判定依据：只杀自己见过的商品）
@@ -195,9 +198,10 @@ def sync_stream():
         conn.commit()
         conn.close()
         # 两条同步通道都刷新同一份商品索引：宽带通道会改 on_sale/商品名，
-        # 不刷新一样会出现「表里在售、索引里没有」的情况
-        yield {"type": "index", "status": "running"}
-        index_res = chunks.safe_refresh_after_sync()
+        # 不刷新一样会出现「表里在售、索引里没有」的情况。
+        # 收尾第一步是补抓商品详情（H5 接口），第二步才重建分块和补向量。
+        yield {"type": "details", "status": "running"}
+        index_res = chunks.safe_refresh_after_sync(touched)
         yield {"type": "done", "total": len(recs), "inserted": inserted,
                "updated": updated, "unchanged": unchanged, "offsale": offsale,
                "index": index_res}

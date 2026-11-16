@@ -259,6 +259,42 @@ def expand_change(batch_id: str, field: str,
         conn.close()
 
 
+@router.get("/products/details/status")
+def product_details_status():
+    """在售商品里有多少已经抓过 H5 详情（合约期/激活方式/套外资费等）。"""
+    conn = database.get_conn()
+    try:
+        total = conn.execute("SELECT count(*) FROM products WHERE on_sale=1").fetchone()[0]
+        have = conn.execute(
+            "SELECT count(*) FROM products p JOIN product_details d "
+            "ON d.product_id=p.product_id WHERE p.on_sale=1").fetchone()[0]
+        return {"on_sale": total, "with_details": have, "missing": total - have}
+    finally:
+        conn.close()
+
+
+@router.post("/products/details/refresh")
+def refresh_product_details(force_all: bool = False):
+    """手动补抓详情并重建商品块/向量。
+
+    同步通道已经自动做这件事，这里主要给「不想等下一次同步，先把存量补齐」
+    和「平台改过详情，想强制重抓一遍」两种场景用。
+    """
+    from ..services import chunks as chunk_svc
+    ids = None
+    if force_all:
+        conn = database.get_conn()
+        try:
+            ids = [r[0] for r in conn.execute(
+                "SELECT product_id FROM products WHERE on_sale=1")]
+        finally:
+            conn.close()
+    try:
+        return {"ok": True, **chunk_svc.refresh_details(changed_ids=ids)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/sync")
 def sync():
     try:

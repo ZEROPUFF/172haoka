@@ -611,16 +611,23 @@ def clean_existing(conn=None, dry_run=False):
             "fts_update_failed": saved, "sample": changed[:10]}
 
 
-def refresh_after_sync():
-    """商品同步完成后的固定收尾：刷新商品分块 → 增量补向量。
+def refresh_after_sync(changed_ids=None):
+    """商品同步完成后的固定收尾：抓详情 → 刷新商品分块 → 增量补向量。
+
+    顺序不能反：product_details 是分块的数据源之一，先写详情再重建商品块，
+    「套餐详情」里才会带上合约期/套外资费这些字段。
 
     同步本身写的是 products 表；检索用的是 kb_chunks / embeddings。以前两者
     之间没有这一步，于是「新同步的卡 AI 找不到」只能靠人工去点「重建分块」。
-    这里做成同步的一部分，且失败不抛异常：向量服务限流不该让已经成功的同步
-    变成前端报错，如实把结果带回去由界面提示即可。
+    这里做成同步的一部分，且失败不抛异常：详情接口或向量服务限流都不该让
+    已经成功的同步变成前端报错，如实把结果带回去由界面提示即可。
     """
-    from . import embed
-    out = {"index": rebuild_products()}
+    from . import details, embed
+    try:
+        out = {"details": details.refresh(changed_ids=changed_ids)}
+    except Exception as e:
+        out = {"details": {"error": str(e)[:300]}}
+    out["index"] = rebuild_products()
     if not embed.enabled():
         out["embed"] = {"skipped": "未配置向量模型"}
         return out
@@ -631,9 +638,23 @@ def refresh_after_sync():
     return out
 
 
-def safe_refresh_after_sync():
+def safe_refresh_after_sync(changed_ids=None):
     """给同步入口用的兜底包装：索引刷新整个挂了也不能吞掉同步成功的结果。"""
     try:
-        return refresh_after_sync()
+        return refresh_after_sync(changed_ids=changed_ids)
     except Exception as e:
         return {"error": str(e)[:300]}
+
+
+def refresh_details(changed_ids=None, backfill=True):
+    """给手动「补抓详情」入口用：抓完详情顺带刷新商品块与向量。"""
+    from . import details
+    res = {"details": details.refresh(changed_ids=changed_ids, backfill=backfill)}
+    res["index"] = rebuild_products()
+    from . import embed
+    if embed.enabled():
+        try:
+            res["embed"] = embed.run()
+        except Exception as e:
+            res["embed"] = {"error": str(e)[:300]}
+    return res

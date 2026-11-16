@@ -88,13 +88,14 @@ def format_history(history):
 FOLLOWUP_RE = re.compile(r"这|那|它|上面|刚才|前面|以上|俩|两|三|几|些|其|[一二三四五六七八九十]")
 
 
-def _history_product_ids(history, limit=6):
-    """从最近几轮问答文本里找出出现过的在售商品，返回 id（按商品表顺序）。"""
-    if not history:
-        return []
-    text = " ".join("%s %s" % (h.get("q") or "", h.get("a") or "")
-                    for h in history[-4:] if isinstance(h, dict))
-    if not text.strip():
+def _product_ids_in_text(text, limit=6):
+    """从一段文本里找出被点名的在售商品，返回 id（按商品表顺序）。
+
+    卡名有两种写法：全称「联通飞健卡」，口语「飞健卡」。商品表里存的是全称，
+    所以额外去掉运营商前缀再匹配一次，否则「飞健卡的套外资费怎么算」会认不出
+    来，结构化召回就退化成按佣金排序的默认 6 张卡 —— 详情抓得再全也用不上。
+    """
+    if not text or not text.strip():
         return []
     conn = database.get_conn()
     try:
@@ -106,18 +107,39 @@ def _history_product_ids(history, limit=6):
     for r in rows:
         # 「联通飞健卡【39元235G+200分钟】」→ 用方括号前的卡名去匹配
         name = (r["product_name"] or "").split("【")[0].strip()
-        if len(name) >= 3 and name in text:
+        core = name
+        for prefix in ("联通", "移动", "电信", "广电", "中国"):
+            if core.startswith(prefix):
+                core = core[len(prefix):]
+                break
+        hit = (len(name) >= 3 and name in text) or (len(core) >= 3 and core in text)
+        if hit:
             ids.append(r["product_id"])
             if len(ids) >= limit:
                 break
     return ids
 
 
-def _contract_map(ids):
-    """这些商品详情页里的「合约期」；没抓过详情的商品返回空值。
+def _history_product_ids(history, limit=6):
+    """从最近几轮问答文本里找出出现过的在售商品（复用点名识别，避免两套规则）。"""
+    if not history:
+        return []
+    text = " ".join("%s %s" % (h.get("q") or "", h.get("a") or "")
+                    for h in history[-4:] if isinstance(h, dict))
+    return _product_ids_in_text(text, limit)
 
-    有些卡（尤其新同步的）根本没有 product_details 行。以往模型分不清
-    「没有这个参数」和「没采集过详情」，就会拿通用话术补；这里显式标注。
+
+# 只有 H5 详情接口才有的字段：列表同步拿不到，抓完详情才有。
+# 逐轮带进【商品数据】，指代型追问（「这三个的合约期呢」）才不用去猜。
+DETAIL_PARAMS = ("合约期", "激活方式", "快递方式", "充值链接")
+
+
+def _detail_map(ids):
+    """读这些商品的详情字段；没抓过详情的商品返回空字典。
+
+    详情现在由同步收尾自动补抓（services/details.py）。万一某张卡还是没抓到，
+    这里显式留空，让 build_context 标成「详情未采集」，模型就不会拿知识库里的
+    通用话术当成这张卡的参数去凑答案。
     """
     if not ids:
         return {}
@@ -135,19 +157,31 @@ def _contract_map(ids):
             secs = json.loads(r["sections"] or "{}")
         except Exception:
             secs = {}
-        v = " ".join(str(secs.get("合约期") or "").split()).strip()
-        out[r["product_id"]] = "" if v in ("", "无", "暂无") else v[:60]
+        vals = {}
+        for key in DETAIL_PARAMS:
+            v = " ".join(str(secs.get(key) or "").split()).strip()
+            if v and v not in ("无", "暂无"):
+                vals[key] = v[:70]
+        out[r["product_id"]] = vals
     return out
 
 
 def build_context(q, k=6, audience="agent", history=None):
     c = retrieve.parse_constraints(q)
-    prods = retrieve.product_rows(c, limit=6) if retrieve.has_product_intent(q) else []
+    # 点名了具体卡（「飞健卡的套外资费」「飞康卡和飞都卡哪个好」）就精确取这几张，
+    # 不要让按佣金排序的默认列表把本轮的主角挤掉；没点名才走结构化筛选。
+    named = _product_ids_in_text(q)
+    if named:
+        prods = retrieve.product_rows_by_ids(named, limit=6)
+    elif retrieve.has_product_intent(q):
+        prods = retrieve.product_rows(c, limit=6)
+    else:
+        prods = []
     if not prods and history and FOLLOWUP_RE.search(q):
         prods = retrieve.product_rows_by_ids(_history_product_ids(history), limit=6)
     chunks = retrieve.hybrid(q, k)
     to_customer = audience == "customer"
-    contracts = _contract_map([r["product_id"] for r in prods])
+    details = _detail_map([r["product_id"] for r in prods])
 
     try:
         conn = database.get_conn()
@@ -179,8 +213,11 @@ def build_context(q, k=6, audience="agent", history=None):
             base_line += " | 禁发：%s" % (r["disable_area"] or "无")[:60]
             if r["age_min"] and r["age_max"]:
                 base_line += " | 年龄%s-%s" % (r["age_min"], r["age_max"])
-            contract = contracts.get(r["product_id"], "")
-            base_line += " | 合约期：%s" % (contract or "资料库未采集，以商品页为准")
+            info = details.get(r["product_id"], {})
+            base_line += " | 合约期：%s" % (info.get("合约期") or "详情未采集，以商品页为准")
+            for key in ("激活方式", "快递方式", "充值链接"):
+                if info.get(key):
+                    base_line += " | %s：%s" % (key, info[key])
             # 用库里现成的链接，和下方 sources 完全一致；不要现场拼域名+sn，
             # 那套旧写法既可能和同步时存的 URL 不一致，也容易让模型自由发挥
             url = r["exclusive_url"] if to_customer else r["detail_url"]
@@ -190,6 +227,23 @@ def build_context(q, k=6, audience="agent", history=None):
                 base_line += "\n     详情页：%s" % url
             lines.append(base_line)
         parts.append("\n".join(lines))
+
+        # 点名的卡如果本轮 hybrid 没把它的「套餐详情」带回来，按 chunk_id 直接补：
+        # 套外资费、原套餐这些字段只存在于详情块，缺了它就只能答「资料里没写」。
+        # 融合检索的 top-k 会被一堆写法雷同的通用话术挤掉本命中的详情块。
+        got = {h["row"]["chunk_id"] for h in chunks}
+        want = ["product:%s:detail" % r["product_id"] for r in prods[:3]
+                if "product:%s:detail" % r["product_id"] not in got]
+        if want:
+            conn = database.get_conn()
+            try:
+                ph = ", ".join("?" * len(want))
+                rows = conn.execute(
+                    "SELECT chunk_id, source, doc_id, audience, title, heading, text "
+                    "FROM kb_chunks WHERE chunk_id IN (%s)" % ph, want).fetchall()
+            finally:
+                conn.close()
+            chunks = list(chunks) + [{"row": dict(r), "score": 0.0} for r in rows]
 
     kept, detail_n = [], 0
     for h in chunks:

@@ -139,6 +139,10 @@ export const api = {
   changesExpand: (params) => req('/api/changes/expand' + buildQuery(params)),
   // 同步 / 知识库重建 / 大模型生成都可能跑几十秒到十几分钟，单独放宽超时
   sync: () => req('/api/sync', { method: 'POST', timeout: 600000 }),
+  detailsStatus: () => req('/api/products/details/status'),
+  detailsRefresh: (forceAll) => req('/api/products/details/refresh' + buildQuery({ force_all: forceAll ? 'true' : 'false' }), {
+    method: 'POST', timeout: 600000,
+  }),
   kbDocs: () => req('/api/kb/docs'),
   kbDoc: (docId) => req('/api/kb/doc/' + encodeURIComponent(docId)),
   kbDocRebuild: (docId) => req('/api/kb/doc/' + encodeURIComponent(docId) + '/rebuild', {

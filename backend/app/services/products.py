@@ -150,11 +150,13 @@ def sync(dry_run=False):
     batch_id = "%s_%s" % (ts, uuid.uuid4().hex[:8])
     inserted = updated = unchanged = 0
     changes = []
+    touched = set()      # 本次新增/改动的商品：详情要强制重抓，不能沿用旧值
 
     for r in recs:
         old = conn.execute("SELECT * FROM products WHERE product_id=?", (r["product_id"],)).fetchone()
         if old is None:
             inserted += 1
+            touched.add(r["product_id"])
             if not dry_run:
                 cols = list(r.keys()) + ["first_seen", "last_seen", "updated_at"]
                 vals = list(r.values()) + [ts, ts, ts]
@@ -164,6 +166,7 @@ def sync(dry_run=False):
             diff = {f: (old[f], r[f]) for f in DIFF_FIELDS if str(old[f]) != str(r[f])}
             if diff:
                 updated += 1
+                touched.add(r["product_id"])
                 for f, (o, n) in diff.items():
                     changes.append((r["product_id"], f, o, n, ts, batch_id))
                 if not dry_run:
@@ -216,7 +219,7 @@ def sync(dry_run=False):
         "unchanged": unchanged, "offsale": offsale, "changes": len(changes),
     }
     if not dry_run:
-        result["index"] = chunks.safe_refresh_after_sync()
+        result["index"] = chunks.safe_refresh_after_sync(touched)
     return result
 
 
@@ -250,11 +253,13 @@ def sync_stream():
         seen = {r["product_id"] for r in recs}
         inserted = updated = unchanged = 0
         changes = []  # 字段级变更流水，最后写入 product_changes
+        touched = set()  # 本次新增/改动的商品：详情要强制重抓
 
         for i, r in enumerate(recs):
             old = conn.execute("SELECT * FROM products WHERE product_id=?", (r["product_id"],)).fetchone()
             if old is None:
                 inserted += 1
+                touched.add(r["product_id"])
                 cols = list(r.keys()) + ["first_seen", "last_seen", "updated_at"]
                 vals = list(r.values()) + [ts, ts, ts]
                 conn.execute("INSERT INTO products(%s) VALUES (%s)" % (
@@ -263,6 +268,7 @@ def sync_stream():
                 diff = {f: (old[f], r[f]) for f in DIFF_FIELDS if str(old[f]) != str(r[f])}
                 if diff:
                     updated += 1
+                    touched.add(r["product_id"])
                     for f, (o, n) in diff.items():
                         changes.append((r["product_id"], f, o, n, ts, batch_id))
                     sets = ",".join("%s=?" % f for f in r.keys())
@@ -301,10 +307,10 @@ def sync_stream():
                          (now(), len(recs), inserted, updated, unchanged, offsale, log_id))
         conn.commit()
         conn.close()
-        # 索引刷新可能要几十秒（主要花在补向量上），先发事件保持 SSE 连接活跃，
+        # 收尾可能要几十秒（补抓详情 + 补向量），先发事件保持 SSE 连接活跃，
         # 也免得前端长时间收不到任何数据以为同步卡死
-        yield {"type": "index", "status": "running"}
-        index_res = chunks.safe_refresh_after_sync()
+        yield {"type": "details", "status": "running"}
+        index_res = chunks.safe_refresh_after_sync(touched)
         yield {"type": "done", "total": len(recs), "inserted": inserted,
                "updated": updated, "unchanged": unchanged, "offsale": offsale,
                "index": index_res}

@@ -299,6 +299,33 @@
           </el-col>
         </el-row>
 
+        <!-- 商品详情是独立的 H5 接口，同步时会自动补抓；这里给手动补存量用 -->
+        <el-card shadow="never" class="block mt12">
+          <template #header>
+            <div class="card-head">
+              <span>商品详情数据</span>
+              <span class="head-meta">合约期 / 激活方式 / 套外资费</span>
+            </div>
+          </template>
+          <div class="sync-box">
+            <div class="sync-desc">
+              列表接口不含这些字段，需单独抓 H5 详情。同步时会自动补抓缺失的卡：
+              在售 {{ detailStatus.on_sale }} 张 · 已有详情 {{ detailStatus.with_details }} 张 · 待补 {{ detailStatus.missing }} 张。
+            </div>
+            <div class="detail-actions">
+              <el-button :loading="detailing" :disabled="detailing" @click="refreshDetails(false)">
+                补抓缺失详情
+              </el-button>
+              <el-button :loading="detailing" :disabled="detailing" @click="refreshDetails(true)">
+                强制重抓全部
+              </el-button>
+            </div>
+            <div v-if="detailResult" class="sync-result">{{ indexSummary(detailResult) }}</div>
+            <el-alert v-if="detailError" type="error" :closable="false" :title="detailError"
+              style="margin-top: 10px" />
+          </div>
+        </el-card>
+
         <!-- 最近同步记录：正好填掉这页下方原本空着的半屏 -->
         <el-card shadow="never" class="block mt12">
           <template #header>
@@ -555,19 +582,57 @@ const syncingAll = ref(false)
 const allResult = ref(null)
 const allError = ref('')
 
-// 同步完成后后端会顺带刷新检索索引与向量，把结果压成一行摘要。
+const detailStatus = ref({ on_sale: 0, with_details: 0, missing: 0 })
+const detailing = ref(false)
+const detailResult = ref(null)
+const detailError = ref('')
+
+// 同步完成后后端会顺带补抓商品详情、刷新检索索引与向量，把结果压成一行摘要。
 // 失败不遮住「同步成功」本身，但要让人看见（否则又变成静默失效）。
 function indexSummary(res) {
   if (!res) return ''
-  if (res.error) return '检索索引刷新失败：' + res.error
+  if (res.error) return '同步收尾失败：' + res.error
+  const d = res.details || {}
   const i = res.index || {}
   const e = res.embed || {}
-  let s = `检索索引：新增 ${i.added || 0} · 更新 ${i.updated || 0} · 移除 ${i.removed || 0}`
+  let s = ''
+  if (d.error) s += `详情抓取失败：${d.error}`
+  else if (d.targets) {
+    s += `详情：补抓 ${d.targets} 张 · 新增 ${d.added || 0} · 更新 ${d.updated || 0}`
+    if (d.failed) s += ` · 失败 ${d.failed}`
+  }
+  const idx = `检索索引：新增 ${i.added || 0} · 更新 ${i.updated || 0} · 移除 ${i.removed || 0}`
+  s += (s ? ' ｜ ' : '') + idx
   if (e.error) s += ` · 向量补算失败：${e.error}`
   else if (e.failed_batches) s += ` · 向量 ${e.failed_batches} 批失败（下次同步自动补）`
   else if (e.new) s += ` · 补向量 ${e.new}`
   else if (e.skipped) s += ` · ${e.skipped}`
   return s
+}
+
+async function loadDetailStatus() {
+  try {
+    detailStatus.value = await api.detailsStatus()
+  } catch (e) {
+    // 状态栏拿不到不影响同步本身，静默即可
+  }
+}
+
+async function refreshDetails(forceAll) {
+  detailing.value = true
+  detailResult.value = null
+  detailError.value = ''
+  try {
+    detailResult.value = await api.detailsRefresh(forceAll)
+    ElMessage.success('商品详情抓取完成')
+    loadDetailStatus()
+    loadState()
+  } catch (e) {
+    detailError.value = e.message
+    ElMessage.error('详情抓取失败：' + e.message)
+  } finally {
+    detailing.value = false
+  }
 }
 
 const origin = computed(() => window.location.origin)
@@ -949,6 +1014,7 @@ onMounted(() => {
   loadState()
   loadLogin()
   loadSync()
+  loadDetailStatus()
 })
 </script>
 
@@ -1063,6 +1129,7 @@ onMounted(() => {
 .sync-desc { font-size: 12.5px; color: var(--text-3); }
 .sync-result { font-size: 12.5px; color: var(--ok); }
 .sync-index { margin-top: 4px; font-size: 12px; color: var(--text-3); }
+.detail-actions { display: flex; gap: 8px; margin-top: 10px; }
 .mt16 { margin-top: 16px; }
 
 /* ---------- 小红书判定 Tab ---------- */
