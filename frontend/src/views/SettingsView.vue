@@ -263,6 +263,9 @@
                 <div v-if="syncPhoneResult" class="sync-result">
                   共 {{ syncPhoneResult.total }} 条 · 新增 {{ syncPhoneResult.inserted }} · 更新
                   {{ syncPhoneResult.updated }} · 下架 {{ syncPhoneResult.offsale }}
+                  <div v-if="indexSummary(syncPhoneResult.index)" class="sync-index">
+                    {{ indexSummary(syncPhoneResult.index) }}
+                  </div>
                 </div>
                 <el-alert v-if="syncPhoneError" type="error" :closable="false" :title="syncPhoneError"
                   style="margin-top: 10px" />
@@ -285,6 +288,9 @@
                 <div v-if="syncKuanResult" class="sync-result">
                   共 {{ syncKuanResult.total }} 条 · 新增 {{ syncKuanResult.inserted }} · 更新
                   {{ syncKuanResult.updated }} · 下架 {{ syncKuanResult.offsale }}
+                  <div v-if="indexSummary(syncKuanResult.index)" class="sync-index">
+                    {{ indexSummary(syncKuanResult.index) }}
+                  </div>
                 </div>
                 <el-alert v-if="syncKuanError" type="error" :closable="false" :title="syncKuanError"
                   style="margin-top: 10px" />
@@ -548,6 +554,21 @@ const syncKuanError = ref('')
 const syncingAll = ref(false)
 const allResult = ref(null)
 const allError = ref('')
+
+// 同步完成后后端会顺带刷新检索索引与向量，把结果压成一行摘要。
+// 失败不遮住「同步成功」本身，但要让人看见（否则又变成静默失效）。
+function indexSummary(res) {
+  if (!res) return ''
+  if (res.error) return '检索索引刷新失败：' + res.error
+  const i = res.index || {}
+  const e = res.embed || {}
+  let s = `检索索引：新增 ${i.added || 0} · 更新 ${i.updated || 0} · 移除 ${i.removed || 0}`
+  if (e.error) s += ` · 向量补算失败：${e.error}`
+  else if (e.failed_batches) s += ` · 向量 ${e.failed_batches} 批失败（下次同步自动补）`
+  else if (e.new) s += ` · 补向量 ${e.new}`
+  else if (e.skipped) s += ` · ${e.skipped}`
+  return s
+}
 
 const origin = computed(() => window.location.origin)
 const totalWeight = computed(() =>
@@ -1041,6 +1062,7 @@ onMounted(() => {
 .sync-box { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .sync-desc { font-size: 12.5px; color: var(--text-3); }
 .sync-result { font-size: 12.5px; color: var(--ok); }
+.sync-index { margin-top: 4px; font-size: 12px; color: var(--text-3); }
 .mt16 { margin-top: 16px; }
 
 /* ---------- 小红书判定 Tab ---------- */

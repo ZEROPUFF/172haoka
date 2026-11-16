@@ -1,4 +1,7 @@
 """问答：检索 → 组装 prompt → 调大模型。单用户（代理商）为主，保留对客口径。"""
+import json
+import re
+
 from .. import config, database
 from . import common, retrieve
 from .llm import call_llm
@@ -20,11 +23,20 @@ SYSTEM_AGENT = """你是 172 号卡代理商的运营助手，服务对象是代
    不要根据知识库推断某个客户的具体进度。
 5. 回答用中文，简洁口语化，像在跟同事说话，不要用"您好，感谢咨询"这类模板腔。
 6. 如果问题本身有歧义（比如没说地区、没说预算），先问一句再答。
-7. 只要推荐或提到具体商品，就必须在该商品后面原样附上它的详情页链接
-   （上下文【商品数据】每条末尾的「详情页：...」），一条都不能省。
-8. 【对话上文】只用来理解「这个 / 那个 / 它 / 还有」指的是什么。
-   商品和资费一律以本轮【商品数据】【知识库片段】为准；
-   上文提到的卡如果本轮资料里没有，就说"这批里没有"，不要凭记忆复述。"""
+7. 只要推荐或提到具体商品，就必须在该商品后面原样附上【商品数据】里那条
+   「详情页：...」。链接必须逐字复制，不得缩短、改写、复用或编造：几个商品
+   就给几条不同的链接。本轮【商品数据】里没有链接时，写"链接未提供，请到
+   商品库查看"，不要输出任何 URL。
+8. 【对话上文】只用来理解「这个 / 那个 / 它 / 还有」指的是什么，
+   不得从里面搬运链接、资费或商品参数。商品和资费一律以本轮【商品数据】
+   【知识库片段】为准；上文提到的卡如果本轮资料里没有，就说"这批里没有"，
+   不要凭记忆复述。
+9. 【知识库片段】里的通用话术和行业常识（例如「各商品不同」「常见半年或
+   12 个月」「按当地政策」「可能产生违约金」）不是任何一张具体卡的参数。
+   问到某张卡的具体参数（合约期、资费、激活方式、注销规则等）时，只能引用
+   【商品数据】里该商品的字段，或明确标着该商品名的「套餐详情」块；别的商品
+   的详情不能套用。资料里没有就直说"资料里没写／详情未采集，建议点开商品页
+   确认"，禁止用「一般／通常／常见／按政策」把通用说法当成这张卡的答案。"""
 
 SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
 
@@ -37,9 +49,16 @@ SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
    不要给出任何预计时间或推断结果。
 5. 语气自然亲切但不肉麻，直接说事，不要用"亲""您好，感谢您的咨询"这类模板腔。
 6. 信息不全（没说地区、没说预算、没说用途）时，先问一句再推荐。
-7. 推荐或提到具体商品时，附上它的详情/办理链接（上下文【商品信息】每条末尾的「详情页：...」），方便客户直接点开查看。
-8. 【对话上文】只用来理解「这个 / 那个 / 它 / 还有」指的是什么。
-   套餐内容一律以本轮【商品信息】【常见问题】为准，上文说过但本轮资料里没有的，不要重复介绍。"""
+7. 推荐或提到具体商品时，原样附上【商品信息】里那条「详情页：...」链接，
+   逐字复制、不得缩短、改写、复用或编造；几个商品就给几条不同的链接。
+   本轮资料里没有链接时说"链接我这边没拿到，请点商品页查看"，不要输出任何 URL。
+8. 【对话上文】只用来理解「这个 / 那个 / 它 / 还有」指的是什么，
+   不得从里面搬运链接、资费或商品参数。套餐内容一律以本轮【商品信息】
+   【常见问题】为准，上文说过但本轮资料里没有的，不要重复介绍。
+9. 【常见问题】里的通用口径（例如「各商品不同」「常见半年或 12 个月」
+   「按当地政策」）不是某张卡的具体参数。问到具体卡的合约期、资费等，
+   只认【商品信息】里该商品的字段；没写就说"这个我需要帮您确认一下"，
+   不要用「一般／通常／常见／按政策」替客户猜。"""
 
 
 def _clip(text, n):
@@ -64,16 +83,78 @@ def format_history(history):
     return "\n\n".join(rows), len(rows)
 
 
-def build_context(q, k=6, audience="agent"):
+# 指代型追问：本轮没写商品名/预算/地区，承接上文的「这三个 / 它 / 上面那几张」。
+# 这类问题结构化召回为空，模型只能拿知识库里的通用话术凑答案，必须把上文的卡带回来。
+FOLLOWUP_RE = re.compile(r"这|那|它|上面|刚才|前面|以上|俩|两|三|几|些|其|[一二三四五六七八九十]")
+
+
+def _history_product_ids(history, limit=6):
+    """从最近几轮问答文本里找出出现过的在售商品，返回 id（按商品表顺序）。"""
+    if not history:
+        return []
+    text = " ".join("%s %s" % (h.get("q") or "", h.get("a") or "")
+                    for h in history[-4:] if isinstance(h, dict))
+    if not text.strip():
+        return []
+    conn = database.get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT product_id, product_name FROM products WHERE on_sale=1").fetchall()
+    finally:
+        conn.close()
+    ids = []
+    for r in rows:
+        # 「联通飞健卡【39元235G+200分钟】」→ 用方括号前的卡名去匹配
+        name = (r["product_name"] or "").split("【")[0].strip()
+        if len(name) >= 3 and name in text:
+            ids.append(r["product_id"])
+            if len(ids) >= limit:
+                break
+    return ids
+
+
+def _contract_map(ids):
+    """这些商品详情页里的「合约期」；没抓过详情的商品返回空值。
+
+    有些卡（尤其新同步的）根本没有 product_details 行。以往模型分不清
+    「没有这个参数」和「没采集过详情」，就会拿通用话术补；这里显式标注。
+    """
+    if not ids:
+        return {}
+    ph = ", ".join("?" * len(ids))
+    conn = database.get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT product_id, sections FROM product_details WHERE product_id IN (%s)" % ph,
+            ids).fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for r in rows:
+        try:
+            secs = json.loads(r["sections"] or "{}")
+        except Exception:
+            secs = {}
+        v = " ".join(str(secs.get("合约期") or "").split()).strip()
+        out[r["product_id"]] = "" if v in ("", "无", "暂无") else v[:60]
+    return out
+
+
+def build_context(q, k=6, audience="agent", history=None):
     c = retrieve.parse_constraints(q)
     prods = retrieve.product_rows(c, limit=6) if retrieve.has_product_intent(q) else []
+    if not prods and history and FOLLOWUP_RE.search(q):
+        prods = retrieve.product_rows_by_ids(_history_product_ids(history), limit=6)
     chunks = retrieve.hybrid(q, k)
     to_customer = audience == "customer"
+    contracts = _contract_map([r["product_id"] for r in prods])
 
     try:
         conn = database.get_conn()
         try:
-            base = common.h5_base(conn, refresh=True)
+            # 同步通道每次都会刷新 h5_base，问答读缓存即可；不必每个问题都
+            # 打一次远程接口，更不该因为域名接口挂了拖慢整轮问答
+            base = common.h5_base(conn, refresh=False)
         finally:
             conn.close()
     except Exception:
@@ -98,15 +179,15 @@ def build_context(q, k=6, audience="agent"):
             base_line += " | 禁发：%s" % (r["disable_area"] or "无")[:60]
             if r["age_min"] and r["age_max"]:
                 base_line += " | 年龄%s-%s" % (r["age_min"], r["age_max"])
-            if to_customer:
-                excl = r["exclusive_url"] if "exclusive_url" in r.keys() else None
-                if excl:
-                    base_line += "\n     专属链接：%s" % excl
-                elif base and r["sn"]:
-                    base_line += "\n     详情页：%s/PackInfo/Detail/%s" % (base, r["sn"])
-            else:
-                if base and r["sn"]:
-                    base_line += "\n     详情页：%s/PackInfo/Detail/%s" % (base, r["sn"])
+            contract = contracts.get(r["product_id"], "")
+            base_line += " | 合约期：%s" % (contract or "资料库未采集，以商品页为准")
+            # 用库里现成的链接，和下方 sources 完全一致；不要现场拼域名+sn，
+            # 那套旧写法既可能和同步时存的 URL 不一致，也容易让模型自由发挥
+            url = r["exclusive_url"] if to_customer else r["detail_url"]
+            if not url and base and r["sn"]:
+                url = "%s/PackInfo/Detail/%s" % (base, r["sn"])
+            if url:
+                base_line += "\n     详情页：%s" % url
             lines.append(base_line)
         parts.append("\n".join(lines))
 
@@ -123,6 +204,11 @@ def build_context(q, k=6, audience="agent"):
 
     if chunks:
         lines = ["【常见问题】" if to_customer else "【知识库片段】"]
+        if prods and history and FOLLOWUP_RE.search(q) and not retrieve.has_product_intent(q):
+            # 指代追问时特别容易把「常见半年或 12 个月」这类通用话术当成答案，
+            # 在片段区再提醒一次，和 system 规则 9 互为双保险
+            lines.append("（注意：下面的通用话术／行业常识不是本轮这几张卡的参数，"
+                         "具体参数只认上面【商品数据】里的字段。）")
         for i, h in enumerate(chunks, 1):
             r = h["row"]
             body = " ".join(r["text"].split())
@@ -162,7 +248,7 @@ def build_prompt(q, audience="agent", history=None):
     system = SYSTEM_CUSTOMER if audience == "customer" else SYSTEM_AGENT
     hist_text, turns = format_history(history)
 
-    ctx, prods, chunks = build_context(q, audience=audience)
+    ctx, prods, chunks = build_context(q, audience=audience, history=history)
     label = "客户问题" if audience == "customer" else "代理商问题"
 
     blocks = []

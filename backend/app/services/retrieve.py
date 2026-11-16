@@ -5,6 +5,11 @@
 kb_fts 表保留，语料涨到几万块再切 BM25。
 
 单用户（代理商）场景：不再按受众隔离，全部可见。
+
+商品块只在 on_sale=1 时参与召回。索引侧已经只写在售商品，这里再兜一层：
+老库里可能还留着重建之前写入的下架卡块，或者商品刚下架还没来得及刷新索引，
+两种情况都不该把「已经办不了」的卡塞进答案里。products 表里已不存在的商品
+（p.on_sale 为 NULL）同样被排除。
 """
 import math
 import re
@@ -114,6 +119,27 @@ def product_rows(c, limit=10):
         conn.close()
 
 
+def product_rows_by_ids(ids, limit=10):
+    """按指定商品 id 取在售商品行，顺序与传入 ids 一致。
+
+    多轮追问（「这三个的合约期呢」）用：本轮问题里没有运营商/预算/地区，
+    结构化过滤召回不到任何东西，得把上文提到的那几张卡带进来。
+    """
+    if not ids:
+        return []
+    ids = [int(x) for x in ids][:limit]
+    ph = ", ".join("?" * len(ids))
+    conn = database.get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT p.* FROM products p WHERE p.on_sale=1 AND p.product_id IN (%s)" % ph,
+            ids).fetchall()
+    finally:
+        conn.close()
+    by_id = {r["product_id"]: r for r in rows}
+    return [by_id[i] for i in ids if i in by_id]
+
+
 PRODUCT_HINTS = ("推荐", "办卡", "选卡", "哪款", "哪张", "哪个好", "有什么好",
                  "多少钱", "月租", "便宜", "资费", "划算",
                  "宽带", "带宽", "装宽", "兆")
@@ -144,12 +170,19 @@ def bigrams(s):
     return grams
 
 
+# 商品块的有效性由 products.on_sale 决定；kb 块（c.source='kb'）不受影响。
+# CAST 只对 source='product' 的行生效（AND 短路），doc_id 存的就是 product_id。
+_LIVE_JOIN = (" LEFT JOIN products p ON c.source='product' "
+              "AND p.product_id = CAST(c.doc_id AS INTEGER) ")
+_LIVE_WHERE = " WHERE (c.source <> 'product' OR p.on_sale = 1) "
+
+
 def text_search(q, k=6):
     conn = database.get_conn()
     try:
         chunks = conn.execute(
             "SELECT c.chunk_id, c.source, c.doc_id, c.audience, c.title, c.heading, c.text "
-            "FROM kb_chunks c").fetchall()
+            "FROM kb_chunks c" + _LIVE_JOIN + _LIVE_WHERE).fetchall()
     finally:
         conn.close()
     if not chunks:
@@ -191,7 +224,8 @@ def vector_search(q, k=6):
     try:
         rows = conn.execute(
             "SELECT e.chunk_id, e.vec, c.source, c.doc_id, c.audience, c.title, c.heading, c.text "
-            "FROM embeddings e JOIN kb_chunks c ON c.chunk_id = e.chunk_id").fetchall()
+            "FROM embeddings e JOIN kb_chunks c ON c.chunk_id = e.chunk_id"
+            + _LIVE_JOIN + _LIVE_WHERE).fetchall()
     finally:
         conn.close()
     if not rows:

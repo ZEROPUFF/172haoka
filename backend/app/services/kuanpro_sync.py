@@ -7,7 +7,7 @@
 import datetime as dt
 import json
 from .. import database
-from . import common
+from . import chunks, common
 
 PAGE_SIZE = 50
 
@@ -194,8 +194,13 @@ def sync_stream():
                 (now(), len(recs), inserted, updated, unchanged, offsale, log_id))
         conn.commit()
         conn.close()
+        # 两条同步通道都刷新同一份商品索引：宽带通道会改 on_sale/商品名，
+        # 不刷新一样会出现「表里在售、索引里没有」的情况
+        yield {"type": "index", "status": "running"}
+        index_res = chunks.safe_refresh_after_sync()
         yield {"type": "done", "total": len(recs), "inserted": inserted,
-               "updated": updated, "unchanged": unchanged, "offsale": offsale}
+               "updated": updated, "unchanged": unchanged, "offsale": offsale,
+               "index": index_res}
 
     except common.TokenExpired as e:
         _mark_log(conn, log_id, "token_expired", str(e))

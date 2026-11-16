@@ -1,7 +1,13 @@
 """把商品行 + 知识库文档转成检索用文本块，写入 kb_chunks 与 FTS 索引。
 
 一行商品 = 一个 chunk，不拆碎（套餐信息拆开就失去意义）。
-整表重建（幂等）：先清空 chunk/FTS/embeddings，再全量写入。
+只索引在售（on_sale=1）商品：下架卡留在库里是为了看历史订单，但它们不该
+占用检索的 top-k，更不该被 AI 当成「还能办」推荐出去。
+
+两条维护路径：
+  rebuild()           人工「重建分块」：全表重切，正文没变的块沿用旧向量；
+  rebuild_products()  商品同步后自动跑：只增删/更新商品块，知识库文档不动。
+两者共用 _product_chunk_specs()，避免规则各写一份慢慢漂移。
 """
 import datetime as dt
 import json
@@ -363,52 +369,91 @@ def _split_para(text, size, overlap):
     return chunks
 
 
+def _product_chunk_specs(conn, ts):
+    """当前在售商品应该生成的全部检索块（单一真源）。
+
+    一个商品最多三块：商品信息 / 套餐详情 / 平台规则提醒。FTS 的 rowid 按
+    product_id 落在固定区段，重建时不会和知识库文档的区段撞车。
+    """
+    details = load_details(conn)
+    out = []
+    for r in conn.execute("SELECT * FROM products WHERE on_sale=1").fetchall():
+        pid = int(r["product_id"])
+        cid = "product:%s" % r["product_id"]
+        secs = details.get(r["product_id"]) or {}
+        base = {"source": "product", "doc_id": str(r["product_id"]),
+                "title": r["product_name"], "created_at": ts}
+        out.append({**base, "chunk_id": cid, "fts_rowid": PRODUCT_ROWID_BASE + pid,
+                    "audience": "shared", "heading": "商品信息", "seq": 0,
+                    "text": product_text(r), "fts_title": r["product_name"]})
+
+        dtext = detail_text(secs)
+        if dtext:
+            out.append({**base, "chunk_id": cid + ":detail", "fts_rowid": 1400000 + pid,
+                        "audience": "shared", "heading": "套餐详情", "seq": 2,
+                        "text": dtext,
+                        "fts_title": "%s 套餐详情" % r["product_name"]})
+
+        note = (secs.get("温馨提示") or "").strip()
+        if note and note not in ("无", "暂无"):
+            ntxt = "平台规则提醒（%s）：%s" % (r["product_name"], note.replace("\n", " "))
+            out.append({**base, "chunk_id": cid + ":note", "fts_rowid": 1500000 + pid,
+                        "audience": "agent", "heading": "平台规则提醒", "seq": 1,
+                        "text": ntxt, "fts_title": r["product_name"]})
+    return out
+
+
+def _insert_chunk(conn, s):
+    """写入（或覆盖）一个商品块 + 它的 FTS 行。"""
+    conn.execute(
+        "INSERT OR REPLACE INTO kb_chunks(chunk_id, source, doc_id, audience, title, heading, seq, text, created_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (s["chunk_id"], s["source"], s["doc_id"], s["audience"], s["title"],
+         s["heading"], s["seq"], s["text"], s["created_at"]))
+    # FTS5 虚拟表上 REPLACE 的语义不直观，先按 chunk_id 删行再用固定 rowid 插入
+    conn.execute("DELETE FROM kb_fts WHERE chunk_id=?", (s["chunk_id"],))
+    conn.execute("INSERT INTO kb_fts(rowid, chunk_id, title, text) VALUES (?,?,?,?)",
+                 (s["fts_rowid"], s["chunk_id"], s["fts_title"], s["text"]))
+
+
+def _drop_stale_vectors(conn, old_texts):
+    """删掉不再有效的向量：块没了、正文改了、或换了向量模型。
+
+    以前 rebuild() 一刀 DELETE FROM embeddings，之后要重算近两千条；某批限流
+    失败就整表空着。现在只清理真正失效的，正文一字未改的块继续用旧向量。
+    """
+    from .. import config
+    model = config.embed_cfg().get("model", "BAAI/bge-m3")
+    new_texts = {r["chunk_id"]: r["text"] for r in
+                 conn.execute("SELECT chunk_id, text FROM kb_chunks")}
+    rows = conn.execute("SELECT chunk_id, model FROM embeddings").fetchall()
+    stale = [r["chunk_id"] for r in rows
+             if r["chunk_id"] not in new_texts
+             or new_texts[r["chunk_id"]] != old_texts.get(r["chunk_id"])
+             or (r["model"] or "") != model]
+    if stale:
+        conn.executemany("DELETE FROM embeddings WHERE chunk_id=?", [(c,) for c in stale])
+        conn.commit()
+    return len(stale)
+
+
 def rebuild(conn=None):
     own = conn is None
     conn = conn or database.get_conn()
     ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    # 先记下旧正文，重建后据此保留仍然有效的向量（见 _drop_stale_vectors）
+    old_texts = {r["chunk_id"]: r["text"] for r in
+                 conn.execute("SELECT chunk_id, text FROM kb_chunks")}
+
     conn.execute("DELETE FROM kb_fts")
     conn.execute("DELETE FROM kb_chunks")
-    conn.execute("DELETE FROM embeddings")
+    # 注意：这里不再 DELETE FROM embeddings
 
-    n_prod = 0
-    details = load_details(conn)
-    for r in conn.execute("SELECT * FROM products").fetchall():
-        cid = "product:%s" % r["product_id"]
-        secs = details.get(r["product_id"]) or {}
-        txt = product_text(r)
-        conn.execute(
-            "INSERT INTO kb_chunks(chunk_id, source, doc_id, audience, title, heading, seq, text, created_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
-            (cid, "product", str(r["product_id"]), "shared",
-             r["product_name"], "商品信息", 0, txt, ts))
-        conn.execute("INSERT INTO kb_fts(rowid, chunk_id, title, text) VALUES (?,?,?,?)",
-                     (PRODUCT_ROWID_BASE + int(r["product_id"]), cid, r["product_name"], txt))
-        n_prod += 1
-
-        dtext = detail_text(secs)
-        if dtext:
-            did = "%s:detail" % cid
-            conn.execute(
-                "INSERT INTO kb_chunks(chunk_id, source, doc_id, audience, title, heading, seq, text, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (did, "product", str(r["product_id"]), "shared",
-                 r["product_name"], "套餐详情", 2, dtext, ts))
-            conn.execute("INSERT INTO kb_fts(rowid, chunk_id, title, text) VALUES (?,?,?,?)",
-                         (1400000 + int(r["product_id"]), did, "%s 套餐详情" % r["product_name"], dtext))
-
-        note = (secs.get("温馨提示") or "").strip()
-        if note and note not in ("无", "暂无"):
-            nid = "%s:note" % cid
-            ntxt = "平台规则提醒（%s）：%s" % (r["product_name"], note.replace("\n", " "))
-            conn.execute(
-                "INSERT INTO kb_chunks(chunk_id, source, doc_id, audience, title, heading, seq, text, created_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
-                (nid, "product", str(r["product_id"]), "agent",
-                 r["product_name"], "平台规则提醒", 1, ntxt, ts))
-            conn.execute("INSERT INTO kb_fts(rowid, chunk_id, title, text) VALUES (?,?,?,?)",
-                         (1500000 + int(r["product_id"]), nid, r["product_name"], ntxt))
+    prod_specs = _product_chunk_specs(conn, ts)
+    for s in prod_specs:
+        _insert_chunk(conn, s)
+    n_prod = sum(1 for s in prod_specs if s["heading"] == "商品信息")
 
     n_kb = 0
     dropped_total = 0
@@ -432,6 +477,7 @@ def rebuild(conn=None):
 
     conn.commit()
     dist = dict(conn.execute("SELECT audience, count(*) FROM kb_chunks GROUP BY audience").fetchall())
+    dropped_vectors = _drop_stale_vectors(conn, old_texts)
 
     # 顺手重算流量结构
     specs.rebuild(conn)
@@ -439,7 +485,44 @@ def rebuild(conn=None):
     if own:
         conn.close()
     return {"products": n_prod, "kb_chunks": n_kb, "audience_dist": dist,
-            "dropped_internal_sentences": dropped_total}
+            "dropped_internal_sentences": dropped_total, "dropped_vectors": dropped_vectors}
+
+
+def rebuild_products(conn=None):
+    """商品同步后维护检索索引：只动商品块，知识库文档与它的向量原样保留。
+
+    以前同步完 products 表就结束了，新卡在售却没有 chunk / 向量，AI 自然说
+    「找不到」；反过来一堆已下架的老卡还留在索引里挤占 top-k。这里按
+    chunk_id + 正文做 diff：新增/改动的块重插并删旧向量，下架/消失的块连同
+    向量一起清掉，正文没变的一律不动（也就不用重算向量）。
+
+    配 indexer.refresh() 使用：本函数只管分块，向量补齐由 embed.run() 增量做。
+    """
+    own = conn is None
+    conn = conn or database.get_conn()
+    ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    desired = {s["chunk_id"]: s for s in _product_chunk_specs(conn, ts)}
+    old = {r["chunk_id"]: r["text"] for r in
+           conn.execute("SELECT chunk_id, text FROM kb_chunks WHERE source='product'")}
+    added = set(desired) - set(old)
+    removed = set(old) - set(desired)
+    changed = {cid for cid in set(desired) & set(old) if old[cid] != desired[cid]["text"]}
+
+    for cid in removed:
+        conn.execute("DELETE FROM kb_fts WHERE chunk_id=?", (cid,))
+        conn.execute("DELETE FROM embeddings WHERE chunk_id=?", (cid,))
+        conn.execute("DELETE FROM kb_chunks WHERE chunk_id=?", (cid,))
+    for cid in added | changed:
+        _insert_chunk(conn, desired[cid])
+        if cid in changed:
+            conn.execute("DELETE FROM embeddings WHERE chunk_id=?", (cid,))
+
+    conn.commit()
+    if own:
+        conn.close()
+    return {"added": len(added), "updated": len(changed), "removed": len(removed),
+            "kept": len(set(desired) & set(old)) - len(changed), "total": len(desired)}
 
 
 def rebuild_one(doc_id, conn=None):
@@ -526,3 +609,31 @@ def clean_existing(conn=None, dry_run=False):
         conn.close()
     return {"total": len(rows), "changed": len(changed),
             "fts_update_failed": saved, "sample": changed[:10]}
+
+
+def refresh_after_sync():
+    """商品同步完成后的固定收尾：刷新商品分块 → 增量补向量。
+
+    同步本身写的是 products 表；检索用的是 kb_chunks / embeddings。以前两者
+    之间没有这一步，于是「新同步的卡 AI 找不到」只能靠人工去点「重建分块」。
+    这里做成同步的一部分，且失败不抛异常：向量服务限流不该让已经成功的同步
+    变成前端报错，如实把结果带回去由界面提示即可。
+    """
+    from . import embed
+    out = {"index": rebuild_products()}
+    if not embed.enabled():
+        out["embed"] = {"skipped": "未配置向量模型"}
+        return out
+    try:
+        out["embed"] = embed.run()
+    except Exception as e:
+        out["embed"] = {"error": str(e)[:300]}
+    return out
+
+
+def safe_refresh_after_sync():
+    """给同步入口用的兜底包装：索引刷新整个挂了也不能吞掉同步成功的结果。"""
+    try:
+        return refresh_after_sync()
+    except Exception as e:
+        return {"error": str(e)[:300]}

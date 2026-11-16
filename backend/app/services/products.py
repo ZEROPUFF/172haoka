@@ -3,7 +3,7 @@ import datetime as dt
 import json
 import re
 from .. import database
-from . import common
+from . import chunks, common
 
 PAGE_SIZE = 20  # 服务端把 limit 截断到 20，不要改大
 
@@ -211,10 +211,13 @@ def sync(dry_run=False):
         conn.commit()
     conn.close()
 
-    return {
+    result = {
         "total": len(recs), "inserted": inserted, "updated": updated,
         "unchanged": unchanged, "offsale": offsale, "changes": len(changes),
     }
+    if not dry_run:
+        result["index"] = chunks.safe_refresh_after_sync()
+    return result
 
 
 def sync_stream():
@@ -298,8 +301,13 @@ def sync_stream():
                          (now(), len(recs), inserted, updated, unchanged, offsale, log_id))
         conn.commit()
         conn.close()
+        # 索引刷新可能要几十秒（主要花在补向量上），先发事件保持 SSE 连接活跃，
+        # 也免得前端长时间收不到任何数据以为同步卡死
+        yield {"type": "index", "status": "running"}
+        index_res = chunks.safe_refresh_after_sync()
         yield {"type": "done", "total": len(recs), "inserted": inserted,
-               "updated": updated, "unchanged": unchanged, "offsale": offsale}
+               "updated": updated, "unchanged": unchanged, "offsale": offsale,
+               "index": index_res}
     except common.TokenExpired as e:
         _mark_log_failed(conn, log_id, "token_expired", str(e))
         conn.close()
