@@ -36,6 +36,27 @@ haoka/
 
 ## 启动
 
+### 一键启动（Windows，推荐）
+
+双击项目根目录的 **`start.bat`** 即可：检查虚拟环境与配置 → 缺少 `frontend/dist/` 时自动构建 → 启动后端（8123，最小化窗口）→ 自动打开 `http://127.0.0.1:8123/`。生产模式下前端由后端静态托管，**只需要一个进程**。
+
+| 操作 | 命令 |
+|---|---|
+| 启动（生产） | 双击 `start.bat` |
+| 停止（只关本项目后端/vite） | 双击 `stop.bat`，或 `start.bat stop` |
+| 查看状态（只读） | `start.bat status` |
+| 开发模式（后端 8123 + Vite 5173） | 双击 `dev.bat`；局域网访问用 `dev.bat lan` |
+| 重建前端 | `start.bat rebuild`，或 `start.bat -RebuildFrontend` |
+
+说明：
+- 脚本**不会启动 `xhs_bot.py`**（小红书自动化需手动运行），也不会杀掉无法确认属于本项目的进程。8123 已被别的程序占用时会直接报错并退出，不抢端口。
+- 默认只监听 `127.0.0.1`；仅 `dev.bat lan` 会把 Vite 暴露到局域网。
+- 后端日志在最小化的 `python.exe` 窗口里；PID 记录在 `data/backend.pid` / `data/vite.pid`（已忽略，不入库）。
+- 前置条件：`backend/.venv/Scripts/python.exe`、`backend/config.json`、Node.js；首次用需 `pnpm install`（前端依赖已在 `node_modules`）。
+- 改动后端代码后需 `stop.bat` 再 `start.bat` 重启，`run.py` 没开 reload。
+
+手动启动（等价命令）：
+
 后端（推荐始终先起，端口 8123）：
 
 ```bash

@@ -21,6 +21,7 @@ token.json
 data/*.db
 data/*.json
 data/*.png
+data/*.pid
 docs/_*.png
 
 # ---- 本地缓存 / 运行产物 ----
