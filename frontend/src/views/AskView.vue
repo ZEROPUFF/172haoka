@@ -108,6 +108,7 @@
                     {{ s.ref }}
                   </el-tag>
                   <span class="src-title">{{ s.title }}</span>
+                  <el-tag v-if="s.on_sale === 0" size="small" type="info" effect="plain">已下架·历史资料</el-tag>
                   <span v-if="s.heading" class="src-heading">{{ s.heading }}</span>
                   <a v-if="s.detail_url" :href="s.detail_url" target="_blank" rel="noopener" class="src-link">详情页 ↗</a>
                 </div>

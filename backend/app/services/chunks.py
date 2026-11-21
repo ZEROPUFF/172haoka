@@ -370,14 +370,19 @@ def _split_para(text, size, overlap):
 
 
 def _product_chunk_specs(conn, ts):
-    """当前在售商品应该生成的全部检索块（单一真源）。
+    """全部商品应该生成的检索块（单一真源，含已下架卡的历史资料）。
 
     一个商品最多三块：商品信息 / 套餐详情 / 平台规则提醒。FTS 的 rowid 按
     product_id 落在固定区段，重建时不会和知识库文档的区段撞车。
+
+    这里不按 on_sale 过滤：客户会问「之前办的那张卡合约期多久」「老卡还能
+    用吗」，商品行和详情都在库里，没理由不让人查。是否参与本轮召回、以及
+    「已下架不可新办」的标注，由 retrieve / ask 通过 JOIN products.on_sale
+    动态判断 —— 状态不写进块正文，卡上下架时就不必重算向量。
     """
     details = load_details(conn)
     out = []
-    for r in conn.execute("SELECT * FROM products WHERE on_sale=1").fetchall():
+    for r in conn.execute("SELECT * FROM products ORDER BY on_sale DESC, product_id").fetchall():
         pid = int(r["product_id"])
         cid = "product:%s" % r["product_id"]
         secs = details.get(r["product_id"]) or {}
@@ -491,12 +496,12 @@ def rebuild(conn=None):
 def rebuild_products(conn=None):
     """商品同步后维护检索索引：只动商品块，知识库文档与它的向量原样保留。
 
-    以前同步完 products 表就结束了，新卡在售却没有 chunk / 向量，AI 自然说
-    「找不到」；反过来一堆已下架的老卡还留在索引里挤占 top-k。这里按
-    chunk_id + 正文做 diff：新增/改动的块重插并删旧向量，下架/消失的块连同
-    向量一起清掉，正文没变的一律不动（也就不用重算向量）。
+    按 chunk_id + 正文做 diff：新增/改动的块重插并删旧向量，商品从库里彻底
+    消失的块连同向量一起清掉，正文没变的一律不动（也就不用重算向量）。
 
-    配 indexer.refresh() 使用：本函数只管分块，向量补齐由 embed.run() 增量做。
+    注意「下架」不等于「删除」：下架卡的块继续留在索引里作为历史资料，只是
+    默认召回由 retrieve._LIVE_WHERE 挡住，只有客户问存量/历史时才放开。
+    所以这里不会因为 on_sale 变 0 就删块，也就不会白白重算上千条向量。
     """
     own = conn is None
     conn = conn or database.get_conn()

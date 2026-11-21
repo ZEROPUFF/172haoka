@@ -36,7 +36,14 @@ SYSTEM_AGENT = """你是 172 号卡代理商的运营助手，服务对象是代
    问到某张卡的具体参数（合约期、资费、激活方式、注销规则等）时，只能引用
    【商品数据】里该商品的字段，或明确标着该商品名的「套餐详情」块；别的商品
    的详情不能套用。资料里没有就直说"资料里没写／详情未采集，建议点开商品页
-   确认"，禁止用「一般／通常／常见／按政策」把通用说法当成这张卡的答案。"""
+   确认"，禁止用「一般／通常／常见／按政策」把通用说法当成这张卡的答案。
+10. 标着「已下架·历史资料，不可新办」的商品只用于回答存量问题（客户之前
+   办的那张卡合约期多久、资费多少、还能不能用）。不得推荐它给客户新办、
+   不得当成在售套餐报价、不得拿它参加「哪款划算」这类比较。客户想办时先
+   说明这张卡已经下架，然后只从本轮【商品数据】里没有该标记的在售卡里挑
+   替代；本轮没有在售候选就说"资料里暂时没有可替代的在售卡"，不要凭记忆
+   报卡名。下架卡只复述资料里明确写着的字段，不得推断「到期后按原资费」
+   「能不能续约」「还能用多久」这类没有依据的结论；不确定就说资料里没写。"""
 
 SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
 
@@ -58,7 +65,14 @@ SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
 9. 【常见问题】里的通用口径（例如「各商品不同」「常见半年或 12 个月」
    「按当地政策」）不是某张卡的具体参数。问到具体卡的合约期、资费等，
    只认【商品信息】里该商品的字段；没写就说"这个我需要帮您确认一下"，
-   不要用「一般／通常／常见／按政策」替客户猜。"""
+   不要用「一般／通常／常见／按政策」替客户猜。
+10. 【商品信息】里标着「已下架」的卡是历史资料：只能用来回答客户关于
+   「之前办的／原来那张」的问题（合约期、资费、还能不能用）。绝对不要
+   把它推荐给客户新办，也不要当成现在还能办的套餐报价。客户想办时明确
+   说"这张卡现在已经下架了，办不了了"，再只从本轮资料里在售的卡里挑；
+   没有在售的可挑就说"我帮您确认一下现在还有哪些在售的"，不要编卡名。
+   下架卡只复述资料里写明的字段，不要替客户猜「到期后还是这个资费」
+   「能续约」「还能用多久」；没写就直说"这个我需要帮您确认一下"。"""
 
 
 def _clip(text, n):
@@ -88,22 +102,27 @@ def format_history(history):
 FOLLOWUP_RE = re.compile(r"这|那|它|上面|刚才|前面|以上|俩|两|三|几|些|其|[一二三四五六七八九十]")
 
 
-def _product_ids_in_text(text, limit=6):
-    """从一段文本里找出被点名的在售商品，返回 id（按商品表顺序）。
+def _product_ids_in_text(text, limit=6, include_offsale=False):
+    """从一段文本里找出被点名的商品，返回 id。
 
     卡名有两种写法：全称「联通飞健卡」，口语「飞健卡」。商品表里存的是全称，
     所以额外去掉运营商前缀再匹配一次，否则「飞健卡的套外资费怎么算」会认不出
     来，结构化召回就退化成按佣金排序的默认 6 张卡 —— 详情抓得再全也用不上。
+
+    include_offsale=True 时把已下架的同名卡也带进来（客户问「之前那张」）：
+    在售最多占一半名额，剩下给最近下架的，避免老版本把在售的挤掉。
     """
     if not text or not text.strip():
         return []
     conn = database.get_conn()
     try:
-        rows = conn.execute(
-            "SELECT product_id, product_name FROM products WHERE on_sale=1").fetchall()
+        sql = ("SELECT product_id, product_name, on_sale FROM products "
+               + ("" if include_offsale else "WHERE on_sale=1 ")
+               + "ORDER BY on_sale DESC, updated_at DESC, product_id DESC")
+        rows = conn.execute(sql).fetchall()
     finally:
         conn.close()
-    ids = []
+    live, off = [], []
     for r in rows:
         # 「联通飞健卡【39元235G+200分钟】」→ 用方括号前的卡名去匹配
         name = (r["product_name"] or "").split("【")[0].strip()
@@ -112,21 +131,25 @@ def _product_ids_in_text(text, limit=6):
             if core.startswith(prefix):
                 core = core[len(prefix):]
                 break
-        hit = (len(name) >= 3 and name in text) or (len(core) >= 3 and core in text)
-        if hit:
-            ids.append(r["product_id"])
-            if len(ids) >= limit:
-                break
-    return ids
+        if (len(name) >= 3 and name in text) or (len(core) >= 3 and core in text):
+            (live if r["on_sale"] == 1 else off).append(r["product_id"])
+    if not include_offsale:
+        return live[:limit]
+    n_live = min(len(live), max(2, limit // 2))
+    return (live[:n_live] + off[:limit - n_live])[:limit]
 
 
 def _history_product_ids(history, limit=6):
-    """从最近几轮问答文本里找出出现过的在售商品（复用点名识别，避免两套规则）。"""
+    """从最近几轮问答文本里找出出现过的商品（复用点名识别，避免两套规则）。
+
+    这里必须含下架卡：上文聊过的卡可能已经下架，客户偏偏会接着问「那三个
+    的合约期呢」。只在售的话又会退化成空上下文 + 通用话术凑答案。
+    """
     if not history:
         return []
     text = " ".join("%s %s" % (h.get("q") or "", h.get("a") or "")
                     for h in history[-4:] if isinstance(h, dict))
-    return _product_ids_in_text(text, limit)
+    return _product_ids_in_text(text, limit, include_offsale=True)
 
 
 # 只有 H5 详情接口才有的字段：列表同步拿不到，抓完详情才有。
@@ -168,18 +191,26 @@ def _detail_map(ids):
 
 def build_context(q, k=6, audience="agent", history=None):
     c = retrieve.parse_constraints(q)
+    hist = retrieve.history_intent(q)
     # 点名了具体卡（「飞健卡的套外资费」「飞康卡和飞都卡哪个好」）就精确取这几张，
     # 不要让按佣金排序的默认列表把本轮的主角挤掉；没点名才走结构化筛选。
-    named = _product_ids_in_text(q)
+    # 存量问题直接放开下架卡；没说「之前」但点名的那张恰好已下架（如「飞豹卡
+    # 合约期」）也要能查到，所以先在售找一次、落空再全库找一次。
+    named = _product_ids_in_text(q, include_offsale=hist)
+    if not named and not hist:
+        named = _product_ids_in_text(q, include_offsale=True)
     if named:
         prods = retrieve.product_rows_by_ids(named, limit=6)
     elif retrieve.has_product_intent(q):
-        prods = retrieve.product_rows(c, limit=6)
+        prods = retrieve.product_rows(c, limit=6, include_offsale=hist)
     else:
         prods = []
     if not prods and history and FOLLOWUP_RE.search(q):
         prods = retrieve.product_rows_by_ids(_history_product_ids(history), limit=6)
-    chunks = retrieve.hybrid(q, k)
+    # 只有这一轮确实在问存量/点名了下架卡，才把下架卡的片段放进候选；
+    # 默认推荐仍是纯在售，不被一千多张老卡挤掉 top-k。
+    allow_offsale = hist or any(r["on_sale"] == 0 for r in prods)
+    chunks = retrieve.hybrid(q, k, allow_offsale=allow_offsale)
     to_customer = audience == "customer"
     details = _detail_map([r["product_id"] for r in prods])
 
@@ -202,7 +233,9 @@ def build_context(q, k=6, audience="agent", history=None):
             shown.add(str(r["product_id"]))
             fee = "%s元/月" % r["monthly_fee"] if r["monthly_fee"] else "月租未标注"
             gb = "%sG" % r["data_gb"] if r["data_gb"] else "流量未标注"
-            base_line = "[P%d] %s | %s %s %s" % (i, r["product_name"], r["operator"], fee, gb)
+            off = r["on_sale"] == 0
+            tag = "【已下架·历史资料，不可新办】 " if off else ""
+            base_line = "[P%d] %s%s | %s %s %s" % (i, tag, r["product_name"], r["operator"], fee, gb)
             if r["voice_min"]:
                 base_line += " %s分钟" % r["voice_min"]
             if not to_customer:
@@ -239,8 +272,11 @@ def build_context(q, k=6, audience="agent", history=None):
             try:
                 ph = ", ".join("?" * len(want))
                 rows = conn.execute(
-                    "SELECT chunk_id, source, doc_id, audience, title, heading, text "
-                    "FROM kb_chunks WHERE chunk_id IN (%s)" % ph, want).fetchall()
+                    "SELECT c.chunk_id, c.source, c.doc_id, c.audience, c.title, c.heading, c.text, "
+                    "p.on_sale AS on_sale FROM kb_chunks c "
+                    "LEFT JOIN products p ON c.source='product' "
+                    "AND p.product_id = CAST(c.doc_id AS INTEGER) "
+                    "WHERE c.chunk_id IN (%s)" % ph, want).fetchall()
             finally:
                 conn.close()
             chunks = list(chunks) + [{"row": dict(r), "score": 0.0} for r in rows]
@@ -266,7 +302,9 @@ def build_context(q, k=6, audience="agent", history=None):
         for i, h in enumerate(chunks, 1):
             r = h["row"]
             body = " ".join(r["text"].split())
-            lines.append("[K%d] 《%s》%s\n%s" % (i, r["title"], r["heading"] or "", body[:700]))
+            off_tag = "（已下架商品的历史资料，不可新办）" if r["on_sale"] == 0 else ""
+            lines.append("[K%d] 《%s》%s%s\n%s"
+                         % (i, r["title"], r["heading"] or "", off_tag, body[:700]))
         parts.append("\n".join(lines))
 
     return "\n\n".join(parts) or "（没有检索到相关资料）", prods, chunks
@@ -317,7 +355,7 @@ def build_prompt(q, audience="agent", history=None):
     for i, r in enumerate(prods, 1):
         url = r["exclusive_url"] if to_customer else r["detail_url"]
         sources.append({"type": "product", "ref": "P%d" % i, "title": r["product_name"],
-                        "detail_url": url})
+                        "detail_url": url, "on_sale": r["on_sale"]})
     for i, h in enumerate(chunks, 1):
         sources.append({"type": "kb", "ref": "K%d" % i,
                         "title": h["row"]["title"], "heading": h["row"]["heading"]})

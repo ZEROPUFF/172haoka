@@ -6,10 +6,11 @@ kb_fts 表保留，语料涨到几万块再切 BM25。
 
 单用户（代理商）场景：不再按受众隔离，全部可见。
 
-商品块只在 on_sale=1 时参与召回。索引侧已经只写在售商品，这里再兜一层：
-老库里可能还留着重建之前写入的下架卡块，或者商品刚下架还没来得及刷新索引，
-两种情况都不该把「已经办不了」的卡塞进答案里。products 表里已不存在的商品
-（p.on_sale 为 NULL）同样被排除。
+默认召回只放 on_sale=1 的商品块：推荐/选卡这类问题不能被一千多张办不了的
+老卡挤占 top-k。但客户会问「之前办的那张卡」，所以索引里保留全部商品块，
+检索提供 allow_offsale 开关 —— 命中历史语义或点名下架卡时才放开，放开的
+这一轮里下架块轻微降权，并在返回行里带 on_sale 供上层标注「已下架」。
+products 表里已不存在的孤儿商品块（p.product_id 为 NULL）两种模式都排除。
 """
 import math
 import re
@@ -73,7 +74,11 @@ def parse_constraints(q):
     return c
 
 
-def product_rows(c, limit=10):
+def product_rows(c, limit=10, include_offsale=False):
+    """结构化筛选商品。默认只在售；include_offsale 用于「之前那张卡」这类
+    存量问题：在售结果照常给，再补几条相同约束下的下架卡（最近下架优先），
+    由上层标注「已下架·不可新办」。下架卡永远不挤占在售结果的名额。
+    """
     category = c.get("category") or "手机卡"
     is_bb = category == "宽带"
     where, args = ["p.category = ?"], [category]
@@ -101,7 +106,7 @@ def product_rows(c, limit=10):
             where.append("(p.disable_area IS NULL OR p.disable_area = '' OR "
                          "(p.disable_area NOT LIKE ? AND p.disable_area NOT LIKE ?))")
             args += ["%" + reg + "%", "%" + prov + "%"]
-    where.append("p.on_sale = 1")
+    base_where = " AND ".join(where)
     if is_bb:
         # 先用地区精确匹配度排序，再按佣金：area 越短（越接近省市）越相关
         order = "ORDER BY LENGTH(p.area), p.commission DESC"
@@ -111,28 +116,41 @@ def product_rows(c, limit=10):
         order = "ORDER BY p.data_gb DESC, (p.monthly_fee IS NULL), p.monthly_fee ASC"
     else:
         order = "ORDER BY p.commission DESC, p.data_gb DESC"
-    sql = "SELECT p.* FROM products p WHERE %s %s LIMIT ?" % (" AND ".join(where), order)
     conn = database.get_conn()
     try:
-        return conn.execute(sql, args + [limit]).fetchall()
+        live = conn.execute(
+            "SELECT p.* FROM products p WHERE %s AND p.on_sale=1 %s LIMIT ?"
+            % (base_where, order), args + [limit]).fetchall()
+        if not include_offsale:
+            return live
+        # 下架卡单独按「最近更新」取，别和在售抢排序；最多 3 条，够回答
+        # 「是不是那张已经下架的」，也不会把上下文撑爆。
+        off = conn.execute(
+            "SELECT p.* FROM products p WHERE %s AND p.on_sale=0 "
+            "ORDER BY p.updated_at DESC, p.product_id DESC LIMIT ?"
+            % base_where, args + [min(3, max(1, limit - len(live)))]).fetchall()
+        return list(live) + list(off)
     finally:
         conn.close()
 
 
-def product_rows_by_ids(ids, limit=10):
-    """按指定商品 id 取在售商品行，顺序与传入 ids 一致。
+def product_rows_by_ids(ids, limit=10, only_on_sale=False):
+    """按指定商品 id 精确取商品行，顺序与传入 ids 一致。
 
-    多轮追问（「这三个的合约期呢」）用：本轮问题里没有运营商/预算/地区，
-    结构化过滤召回不到任何东西，得把上文提到的那几张卡带进来。
+    点名某张卡、以及多轮追问（「这三个的合约期呢」）都走这里：本轮问题里
+    没有运营商/预算/地区，结构化过滤召回不到任何东西，得把上文那几张卡带
+    回来。默认不筛 on_sale —— 上文聊过的卡可能刚下架，客户偏偏会接着问它；
+    需要只取在售时传 only_on_sale=True，状态由 ask 层标注。
     """
     if not ids:
         return []
     ids = [int(x) for x in ids][:limit]
     ph = ", ".join("?" * len(ids))
+    live = " AND p.on_sale=1" if only_on_sale else ""
     conn = database.get_conn()
     try:
         rows = conn.execute(
-            "SELECT p.* FROM products p WHERE p.on_sale=1 AND p.product_id IN (%s)" % ph,
+            "SELECT p.* FROM products p WHERE p.product_id IN (%s)%s" % (ph, live),
             ids).fetchall()
     finally:
         conn.close()
@@ -150,6 +168,18 @@ def has_product_intent(q):
     if any(k in c for k in ("operator", "max_fee", "min_data", "region")):
         return True
     return any(h in q for h in PRODUCT_HINTS)
+
+
+# 存量/历史问题：客户在问「之前办的那张卡」，不是要挑新卡。命中后才放开
+# 下架卡召回。刻意收得窄 —— 「还能办」「还能用」这类也是回头问老卡，
+# 但「推荐」「便宜」等不在此列，默认推荐永远只看在售。
+HISTORY_HINTS = ("之前", "以前", "原来", "原先", "当初", "当时", "老卡", "旧卡",
+                 "存量", "已下架", "下架了", "还能办", "还能用", "还能续",
+                 "之前办", "原来那", "以前那", "那张卡还")
+
+
+def history_intent(q):
+    return any(h in q for h in HISTORY_HINTS)
 
 
 STOP = {"怎么", "什么", "可以", "能不", "不能", "一下", "的话", "我们", "你们",
@@ -174,15 +204,22 @@ def bigrams(s):
 # CAST 只对 source='product' 的行生效（AND 短路），doc_id 存的就是 product_id。
 _LIVE_JOIN = (" LEFT JOIN products p ON c.source='product' "
               "AND p.product_id = CAST(c.doc_id AS INTEGER) ")
+# 默认：只召回在售商品块；放开：允许下架卡，但仍排除 products 里已不存在的孤儿块。
 _LIVE_WHERE = " WHERE (c.source <> 'product' OR p.on_sale = 1) "
+_ALLOW_WHERE = " WHERE (c.source <> 'product' OR p.product_id IS NOT NULL) "
+# 历史问题这一轮里，下架块轻微降权：点名精确命中不会被压下去，但泛问时
+# 在售卡仍优先，免得又回到「一千多张老卡挤掉 top-k」。
+OFFSALE_WEIGHT = 0.8
 
 
-def text_search(q, k=6):
+def text_search(q, k=6, allow_offsale=False):
+    where = _ALLOW_WHERE if allow_offsale else _LIVE_WHERE
     conn = database.get_conn()
     try:
         chunks = conn.execute(
-            "SELECT c.chunk_id, c.source, c.doc_id, c.audience, c.title, c.heading, c.text "
-            "FROM kb_chunks c" + _LIVE_JOIN + _LIVE_WHERE).fetchall()
+            "SELECT c.chunk_id, c.source, c.doc_id, c.audience, c.title, c.heading, c.text, "
+            "p.on_sale AS on_sale "
+            "FROM kb_chunks c" + _LIVE_JOIN + where).fetchall()
     finally:
         conn.close()
     if not chunks:
@@ -217,15 +254,17 @@ def text_search(q, k=6):
     return [(s, c) for s, _, c in scored[:k]]
 
 
-def vector_search(q, k=6):
+def vector_search(q, k=6, allow_offsale=False):
     if not embed.enabled():
         return []
+    where = _ALLOW_WHERE if allow_offsale else _LIVE_WHERE
     conn = database.get_conn()
     try:
         rows = conn.execute(
-            "SELECT e.chunk_id, e.vec, c.source, c.doc_id, c.audience, c.title, c.heading, c.text "
+            "SELECT e.chunk_id, e.vec, c.source, c.doc_id, c.audience, c.title, c.heading, c.text, "
+            "p.on_sale AS on_sale "
             "FROM embeddings e JOIN kb_chunks c ON c.chunk_id = e.chunk_id"
-            + _LIVE_JOIN + _LIVE_WHERE).fetchall()
+            + _LIVE_JOIN + where).fetchall()
     finally:
         conn.close()
     if not rows:
@@ -242,16 +281,19 @@ def vector_search(q, k=6):
     return [(s, r) for s, r in scored[:k]]
 
 
-def hybrid(q, k=6):
+def hybrid(q, k=6, allow_offsale=False):
     merged = {}
-    for i, (s, r) in enumerate(vector_search(q, k)):
+    for i, (s, r) in enumerate(vector_search(q, k, allow_offsale=allow_offsale)):
         merged[r["chunk_id"]] = {"score": 0.55 * (s - i * 0.02), "row": r, "via": "vec"}
-    for s, r in text_search(q, k):
+    for s, r in text_search(q, k, allow_offsale=allow_offsale):
         d = merged.get(r["chunk_id"])
         if d is None:
             merged[r["chunk_id"]] = {"score": 0.45 * s, "row": r, "via": "text"}
         else:
             d["score"] += 0.45 * s
             d["via"] += "+text"
+    for d in merged.values():
+        if d["row"]["on_sale"] == 0:
+            d["score"] *= OFFSALE_WEIGHT
     out = sorted(merged.values(), key=lambda d: -d["score"])
     return out[:k]

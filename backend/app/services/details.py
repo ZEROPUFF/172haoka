@@ -144,6 +144,10 @@ def save(conn, product_id, secs):
 def refresh(changed_ids=None, backfill=True, limit=MAX_PER_RUN, delay=DELAY, conn=None):
     """补抓详情。默认只处理「在售且没有详情」的卡；changed_ids 里的强制重抓。
 
+    changed_ids 中已下架的卡也纳入：客户问「之前办的那张卡」时同样需要
+    合约期/激活方式，而这次同步刚下架的卡往往正是马上会被问到的那批。
+    只跟着「本次变更」走，不会每次同步都把 1500 多张老卡重抓一遍。
+
     单条失败只记录不中断，也不写空 sections 覆盖已有数据。同步收尾调用它，
     所以任何异常都不能让已经成功的同步变成前端报错。
     """
@@ -151,11 +155,18 @@ def refresh(changed_ids=None, backfill=True, limit=MAX_PER_RUN, delay=DELAY, con
     conn = conn or database.get_conn()
     forced = {int(i) for i in (changed_ids or []) if i}
     try:
+        if forced:
+            ids = sorted(forced)[:MAX_PER_RUN]
+            where = "(p.on_sale=1 OR p.product_id IN (%s))" % ", ".join("?" * len(ids))
+            args = ids
+        else:
+            where, args = "p.on_sale=1", []
         rows = conn.execute(
             "SELECT p.product_id, p.sn, d.content_hash FROM products p "
             "LEFT JOIN product_details d ON d.product_id=p.product_id "
-            "WHERE p.on_sale=1 AND p.sn IS NOT NULL AND p.sn<>'' "
-            "ORDER BY p.product_id").fetchall()
+            "WHERE " + where + " AND p.sn IS NOT NULL AND p.sn<>'' "
+            # 在售变更排前面：一次大批下架不该把刚同步进来的新卡挤到下次
+            "ORDER BY p.on_sale DESC, p.product_id", args).fetchall()
         # 本次变更的卡排前面：万一某次目录大换血撞到上限，也不能把刚同步
         # 进来的新卡留到下一次才抓（同步完立刻问合约期就又是「未采集」）。
         forced_rows = [r for r in rows if r["product_id"] in forced]
