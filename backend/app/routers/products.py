@@ -19,6 +19,7 @@ def list_products(
     min_general: float = None, night: int = None, region: str = None, zhutui: int = None,
     sort: str = None, order: str = "desc",
     page: int = 1, page_size: int = 50,
+    scope: str = "on_sale",
 ):
     conn = database.get_conn()
     try:
@@ -46,16 +47,25 @@ def list_products(
             args += ["%" + region + "%"] * 3
         if zhutui:
             where.append("p.is_zhutui = 1")
-        where.append("p.on_sale = 1")
-        sql = "SELECT p.* FROM products p WHERE " + " AND ".join(where)
+        # scope：默认只看在售（保持原有行为）；all 用于查历史商品，
+        # offsale 只看已下架。下架卡只是 on_sale=0，商品行从未被删除。
+        if scope == "offsale":
+            where.append("p.on_sale = 0")
+        elif scope == "all":
+            pass
+        else:
+            scope = "on_sale"
+            where.append("p.on_sale = 1")
+        # scope=all 且没有任何筛选时 where 是空的，必须给个恒真条件
+        sql = "SELECT p.* FROM products p WHERE " + (" AND ".join(where) if where else "1=1")
         total = conn.execute("SELECT count(*) FROM (" + sql + ")", args).fetchone()[0]
 
         SORT_COLS = {"monthly_fee", "commission", "data_gb", "voice_min",
                      "product_name", "area", "category", "operator", "create_time"}
         if sort in SORT_COLS:
             direction = "ASC" if (order or "").lower() == "asc" else "DESC"
-            # NULL 排到最后
-            order_by = "ORDER BY (p.%s IS NULL), p.%s %s, p.product_id" % (sort, sort, direction)
+            # NULL 排到最后；all 模式下让在售卡始终排在前面
+            order_by = "ORDER BY p.on_sale DESC, (p.%s IS NULL), p.%s %s, p.product_id" % (sort, sort, direction)
         else:
             order_by = "ORDER BY (p.category='手机卡') DESC, p.on_sale DESC, p.commission DESC, p.product_id"
         rows = conn.execute(
@@ -71,20 +81,28 @@ def list_products(
             if sp:
                 d["specs"] = dict(sp)
             items.append(d)
-        return {"total": total, "items": items, "page": page, "page_size": page_size}
+        return {"total": total, "items": items, "page": page, "page_size": page_size,
+                "scope": scope}
     finally:
         conn.close()
 
 
 @router.get("/products/facets")
-def product_facets():
-    """筛选项候选值（运营商 / 分类 / 地区），供前端下拉使用。"""
+def product_facets(scope: str = "on_sale"):
+    """筛选项候选值（运营商 / 分类 / 地区），候选范围跟随列表的 scope。"""
     conn = database.get_conn()
     try:
+        if scope == "offsale":
+            status = "on_sale=0"
+        elif scope == "all":
+            status = "1=1"
+        else:
+            status = "on_sale=1"
+
         def distinct(col):
             return [r[0] for r in conn.execute(
-                "SELECT DISTINCT %s FROM products WHERE on_sale=1 AND %s IS NOT NULL AND %s<>'' "
-                "ORDER BY %s" % (col, col, col, col))]
+                "SELECT DISTINCT %s FROM products WHERE %s AND %s IS NOT NULL AND %s<>'' "
+                "ORDER BY %s" % (col, status, col, col, col))]
 
         raw_areas = distinct("area")
         return {

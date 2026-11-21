@@ -133,7 +133,7 @@ export const api = {
   }),
   state: () => req('/api/state'),
   products: (params) => req('/api/products' + buildQuery(params)),
-  facets: () => req('/api/products/facets'),
+  facets: (scope) => req('/api/products/facets' + buildQuery({ scope })),
   specStats: () => req('/api/spec-stats'),
   changes: (params) => req('/api/changes' + buildQuery(params)),
   changesExpand: (params) => req('/api/changes/expand' + buildQuery(params)),

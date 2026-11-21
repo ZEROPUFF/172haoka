@@ -30,6 +30,11 @@
             class="num" @change="search"
           />
           <el-checkbox v-model="filters.zhutui" @change="search">只看主推</el-checkbox>
+          <el-select v-model="filters.scope" class="sel scope-sel" @change="onScopeChange">
+            <el-option label="仅看在售" value="on_sale" />
+            <el-option label="全部（含下架）" value="all" />
+            <el-option label="仅看下架" value="offsale" />
+          </el-select>
         </div>
         <div class="actions">
           <el-button type="primary" :icon="Search" :loading="loading" @click="search">查询</el-button>
@@ -43,6 +48,7 @@
       <el-table
         ref="tableRef"
         :data="rows" v-loading="loading" stripe height="100%" row-key="product_id"
+        :row-class-name="rowClass"
         @sort-change="onSortChange" @selection-change="onSelect"
       >
         <el-table-column type="selection" width="42" fixed="left" />
@@ -70,8 +76,9 @@
         <el-table-column prop="product_name" label="商品名" min-width="300" sortable="custom">
           <template #default="{ row }">
             <div class="name-cell" :title="row.product_name">
+              <el-tag v-if="!row.on_sale" size="small" type="info" effect="plain" class="off-tag">已下架</el-tag>
               <el-tag v-if="row.is_zhutui" size="small" effect="plain" class="zt-tag">主推</el-tag>
-              <span>{{ row.product_name }}</span>
+              <span :class="{ 'off-name': !row.on_sale }">{{ row.product_name }}</span>
             </div>
           </template>
         </el-table-column>
@@ -196,7 +203,8 @@ const loading = ref(false)
 const syncing = ref(false)
 const selected = ref([])
 const tableRef = ref(null)
-const filters = reactive({ q: '', operator: '', category: '', max_fee: null, min_data: null, region: '', zhutui: false })
+const filters = reactive({ q: '', operator: '', category: '', max_fee: null, min_data: null, region: '', zhutui: false, scope: 'on_sale' })
+const SCOPES = ['on_sale', 'all', 'offsale']
 const sortBy = ref('')
 const sortOrder = ref('')
 const drawerVisible = ref(false)
@@ -220,7 +228,10 @@ function saveFilters() {
 function restoreFilters() {
   try {
     const v = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}')
-    if (v.filters) Object.assign(filters, v.filters)
+    if (v.filters) {
+      Object.assign(filters, v.filters)
+      if (!SCOPES.includes(filters.scope)) filters.scope = 'on_sale'
+    }
     if (v.sortBy) { sortBy.value = v.sortBy; sortOrder.value = v.sortOrder || '' }
     if (v.pageSize) pageSize.value = v.pageSize
   } catch { /* 坏数据忽略 */ }
@@ -243,6 +254,7 @@ async function load() {
       order: sortOrder.value,
       page: page.value,
       page_size: pageSize.value,
+      scope: filters.scope,
     })
     rows.value = (res.items || []).map((r) => ({
       ...r,
@@ -303,9 +315,22 @@ function clearSelection() {
   selected.value = []
 }
 
+// 切换范围要重拉候选值：只看下架时，运营商/地区候选与在售的那批不一样。
+function onScopeChange() {
+  page.value = 1
+  clearSelection()
+  saveFilters()
+  loadFacets()
+  load()
+}
+
+function rowClass({ row }) {
+  return row.on_sale ? '' : 'off-row'
+}
+
 async function loadFacets() {
   try {
-    const f = await api.facets()
+    const f = await api.facets(filters.scope)
     facets.operators = f.operators || []
     facets.categories = f.categories || []
     facets.areas = f.areas || []
@@ -402,6 +427,7 @@ onMounted(() => {
 .actions { display: flex; gap: 8px; flex: 0 0 auto; }
 .filter-bar .kw { width: 226px; }
 .filter-bar .sel { width: 104px; }
+.filter-bar .scope-sel { width: 142px; }
 .filter-bar .sel-wide { width: 122px; }
 .filter-bar .num { width: 88px; }
 .table-card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -411,6 +437,11 @@ onMounted(() => {
 .name-cell { white-space: normal; line-height: 1.45; word-break: break-word; }
 /* 主推用蓝色描边：橙在这套界面里留给「需注意」，营销标记不该抢这个语义 */
 .zt-tag { margin-right: 6px; vertical-align: middle; }
+.off-tag { margin-right: 6px; vertical-align: middle; }
+.off-name { color: var(--text-3); }
+/* 下架卡整行淡灰，和在售卡一眼分开；用变量而非写死 background，保留 hover 态 */
+.table-card :deep(.off-row) { --el-table-tr-bg-color: #f7f8fa; }
+.table-card :deep(.off-row td.el-table__cell) { color: var(--text-3); }
 .cat { color: var(--text-2); }
 .nil { color: #c3c9d4; }
 .unit { font-style: normal; font-size: 11px; color: var(--text-3); margin-left: 1px; }
