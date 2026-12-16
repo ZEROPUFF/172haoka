@@ -5,9 +5,8 @@
 
 流程：
   1. 校验 token；401 时抓验证码图，用当前对话模型的视觉能力识别，自动登录并写回 token.json
-  2. 同步手机卡/靓号（products 通道）
-  3. 同步宽带（kuanpro 通道）
-  4. 两个通道内部都会补抓详情、重建分块、增量补向量
+  2. 同步手机卡/靓号（products 通道），不同步宽带
+  3. 同步内部会自动补抓详情、重建分块、增量补向量
 退出码：0 成功；1 同步失败；2 多次登录仍失败
 """
 import base64
@@ -20,7 +19,7 @@ import urllib.request
 from datetime import datetime
 
 from app import config, database
-from app.services import common, kuanpro_sync, products
+from app.services import common, products
 
 LOGIN_RETRIES = 5
 
@@ -154,23 +153,6 @@ def run_products():
     return res
 
 
-def run_kuanpro():
-    result = None
-    err = None
-    for ev in kuanpro_sync.sync_stream():
-        t = ev.get("type")
-        if t == "done":
-            result = ev
-            log("宽带同步完成：" + summarize(ev))
-        elif t == "error":
-            err = ev
-        elif t in ("start", "details"):
-            log("宽带同步 %s：%s" % (t, ev.get("total", "") or ev.get("status", "")))
-    if err:
-        raise common.TokenExpired(err.get("message", "")) if err.get("error") == "token_expired" else RuntimeError(err.get("message", "宽带同步失败"))
-    return result
-
-
 def run_channel(fn, label):
     """单个通道同步；若中途 token 失效则重新登录后再跑一次。"""
     try:
@@ -186,7 +168,6 @@ def main():
     ensure_login()
 
     run_channel(run_products, "手机卡")
-    run_channel(run_kuanpro, "宽带")
 
     log("全部同步结束")
     return 0

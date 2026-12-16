@@ -84,7 +84,7 @@ docker compose up -d --build
 
 ### 数据自动同步（服务器自己拉号卡平台）
 
-服务器可以定时自己登录号卡后台、同步手机卡与宽带、补详情、重建分块和补向量，不需要本机传库。
+服务器可以定时自己登录号卡后台、同步手机卡/靓号、补详情、重建分块和补向量，不需要本机传库。宽带不在自动同步范围内。
 
 初始化一次：
 
@@ -96,7 +96,7 @@ docker compose up -d --build                  # 重新创建容器，挂载 toke
 docker compose exec -T haoka-web python sync_once.py   # 首次手动跑一次，验证登录与同步
 ```
 
-`sync_once.py` 的行为：先校验 `token.json`；失效或为空时自动抓验证码图片，用 `config.json` 里当前激活的对话模型（需带 `vision` 能力，如 `claude-haiku-5.5`）识别并重新登录，写回 `token.json`；随后同步手机卡/靓号和宽带两条通道，索引收尾由同步流程自动完成。日志会打印每次同步的 total/inserted/updated/offsale 与登录重试情况。
+`sync_once.py` 的行为：先校验 `token.json`；失效或为空时自动抓验证码图片，用 `config.json` 里当前激活的对话模型（需带 `vision` 能力，如 `claude-haiku-5.5`）识别并重新登录，写回 `token.json`；随后同步手机卡/靓号通道（不同步宽带），索引收尾由同步流程自动完成。日志会打印每次同步的 total/inserted/updated/offsale 与登录重试情况。
 
 加到 crontab（`crontab -e`，按服务器时区调整时间；Debian 默认通常是 UTC，06:00 北京时间对应 UTC 22:00）：
 
