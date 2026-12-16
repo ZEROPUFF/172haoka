@@ -15,7 +15,7 @@ die() { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 
 for f in "$SRC_DIR/backend/app/main.py" "$SRC_DIR/backend/config.json" \
          "$SRC_DIR/data/haoka.db" "$SRC_DIR/cloud_app.py" "$SRC_DIR/index.html" \
-         "$SRC_DIR/echarts.min.js" "$SRC_DIR/china.json"; do
+         "$SRC_DIR/echarts.min.js" "$SRC_DIR/china.json" "$SRC_DIR/wechat-qr.jpg"; do
   [ -f "$f" ] || die "发布目录缺文件：$f —— 重新从本机打包整个 release/"
 done
 command -v "$PY" >/dev/null 2>&1 || die "找不到 $PY"
@@ -29,7 +29,7 @@ rm -rf "$APP_DIR/backend/app" "$APP_DIR/frontend" "$APP_DIR/data"
 mkdir -p "$APP_DIR/frontend/dist" "$APP_DIR/data"
 cp -a "$SRC_DIR/backend/app" "$APP_DIR/backend/app"
 cp -a "$SRC_DIR/backend/schema.sql" "$SRC_DIR/backend/requirements.txt" "$APP_DIR/backend/"
-cp -a "$SRC_DIR/index.html" "$SRC_DIR/echarts.min.js" "$SRC_DIR/china.json" "$APP_DIR/frontend/dist/"   # 顾客端单页 + 本地静态资源
+cp -a "$SRC_DIR/index.html" "$SRC_DIR/echarts.min.js" "$SRC_DIR/china.json" "$SRC_DIR/wechat-qr.jpg" "$APP_DIR/frontend/dist/"   # 顾客端单页 + 本地静态资源
 cp -a "$SRC_DIR/data/haoka.db" "$APP_DIR/data/haoka.db"
 for extra in "$SRC_DIR"/data/haoka.db-wal "$SRC_DIR"/data/haoka.db-shm; do
   [ -f "$extra" ] && cp -a "$extra" "$APP_DIR/data/"
