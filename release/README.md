@@ -34,13 +34,13 @@ release/
 
 ## 用 GitHub 部署（推荐）
 
-`release/` 的代码与静态资源已进仓库 <https://github.com/LittleCrabs/172haoka>。
+`release/` 的代码与静态资源已进仓库 <https://github.com/ZEROPUFF/172haoka>。
 **密钥和数据不进仓库**：`release/backend/config.json`、`release/data/haoka.db` 由服务器本地保存。
 
 首次部署（服务器执行）：
 
 ```bash
-git clone https://github.com/LittleCrabs/172haoka.git ~/172haoka
+git clone https://github.com/ZEROPUFF/172haoka.git ~/172haoka
 mkdir -p ~/172haoka/release/data
 # 本机把密钥与数据库各传一次：
 #   scp release/backend/config.json root@<服务器IP>:~/172haoka/release/backend/
