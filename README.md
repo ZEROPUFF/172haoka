@@ -82,12 +82,43 @@ git pull
 docker compose up -d --build
 ```
 
-数据更新（本机同步完新库后）：
+### 数据自动同步（服务器自己拉号卡平台）
+
+服务器可以定时自己登录号卡后台、同步手机卡与宽带、补详情、重建分块和补向量，不需要本机传库。
+
+初始化一次：
 
 ```bash
-scp release/data/haoka.db root@<服务器IP>:~/172haoka-web/data/
+cd ~/172haoka-web
+[ -f token.json ] || echo '{}' > token.json   # 必须先有普通文件，否则 docker 会把它建成目录
+chmod 600 token.json
+docker compose up -d --build                  # 重新创建容器，挂载 token.json
+docker compose exec -T haoka-web python sync_once.py   # 首次手动跑一次，验证登录与同步
+```
+
+`sync_once.py` 的行为：先校验 `token.json`；失效或为空时自动抓验证码图片，用 `config.json` 里当前激活的对话模型（需带 `vision` 能力，如 `claude-haiku-5.5`）识别并重新登录，写回 `token.json`；随后同步手机卡/靓号和宽带两条通道，索引收尾由同步流程自动完成。日志会打印每次同步的 total/inserted/updated/offsale 与登录重试情况。
+
+加到 crontab（`crontab -e`，按服务器时区调整时间；Debian 默认通常是 UTC，06:00 北京时间对应 UTC 22:00）：
+
+```cron
+0 22 * * * cd /root/172haoka-web && flock -n /tmp/haoka-sync.lock docker compose exec -T haoka-web python sync_once.py >> /root/haoka-sync.log 2>&1
+```
+
+查看日志：`tail -50 /root/haoka-sync.log`。
+
+注意：这条通道同步的是号卡平台的商品数据。若在本机管理后台手动改过知识库文档（`kb_docs`），仍需把本机 `haoka.db` 传到服务器覆盖，否则知识库修改不会同步过去。
+
+### 手动更新数据库（本机改过知识库时）
+
+```bash
+scp release/data/haoka.db root@<服务器IP>:~/172haoka-web/data/haoka.db.new
 # 服务器：
-docker compose restart haoka-web
+cd ~/172haoka-web
+docker compose stop haoka-web
+rm -f data/haoka.db-wal data/haoka.db-shm
+mv data/haoka.db data/haoka.db.bak.$(date +%F-%H%M)
+mv data/haoka.db.new data/haoka.db
+docker compose start haoka-web
 ```
 
 ## 本分支如何维护

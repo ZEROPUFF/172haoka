@@ -12,5 +12,7 @@ services:
     volumes:
       # 密钥不进镜像，由宿主机文件只读挂载
       - ./backend/config.json:/app/backend/config.json:ro
+      # 后台登录态：自动同步脚本会在过期时自动识别验证码重登并写回，故需可写
+      - ./token.json:/app/token.json
       # SQLite 数据库需要可写目录（init_db 会补列，可能生成 -wal/-shm）
       - ./data:/app/data
