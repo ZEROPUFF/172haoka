@@ -108,6 +108,17 @@ docker compose exec -T haoka-web python sync_once.py   # 首次手动跑一次�
 
 注意：这条通道同步的是号卡平台的商品数据。若在本机管理后台手动改过知识库文档（`kb_docs`），仍需把本机 `haoka.db` 传到服务器覆盖，否则知识库修改不会同步过去。
 
+### 清理数据库里的宽带数据（一次性）
+
+历史同步把宽带商品也写进了库（旧宽带通道 + 手机卡通道里名称带「单宽/包年/FTTR/融合」的商品）。本项目只做流量卡，手机卡同步现已自动丢弃宽带类商品，存量用脚本清掉：
+
+```bash
+docker compose exec -T haoka-web python prune_broadband.py          # 先看统计，不删
+docker compose exec -T haoka-web python prune_broadband.py --yes    # 自动备份到 data/haoka-before-prune-<时间>.db 后删除
+```
+
+删除 products.category='宽带' 的商品及其详情、流量结构、变更记录、检索分块、FTS 与向量；手机卡/靓号和知识库文档不受影响。
+
 ### 手动更新数据库（本机改过知识库时）
 
 ```bash

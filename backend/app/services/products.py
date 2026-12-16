@@ -144,7 +144,8 @@ def sync(dry_run=False):
         h5 = database.get_meta(conn, "h5_base") or ""
         print("（H5 域名刷新失败，沿用缓存 %s：%s）" % (h5 or "空", e))
 
-    recs = [to_record(r, h5) for r in raws]
+    # 只同步流量卡：宽带类商品（单宽/包年/FTTR/融合等）不属于本产品库，直接丢弃
+    recs = [x for x in (to_record(r, h5) for r in raws) if x["category"] != "宽带"]
     seen = {r["product_id"] for r in recs}
     ts = now()
     batch_id = "%s_%s" % (ts, uuid.uuid4().hex[:8])
@@ -242,14 +243,14 @@ def sync_stream():
 
     try:
         raws, total = fetch_all()
-        yield {"type": "start", "total": total}
-
         try:
             h5 = common.h5_base(conn, refresh=True)
         except Exception:
             h5 = database.get_meta(conn, "h5_base") or ""
 
-        recs = [to_record(r, h5) for r in raws]
+        # 只同步流量卡：宽带类商品（单宽/包年/FTTR/融合等）不属于本产品库，直接丢弃
+        recs = [x for x in (to_record(r, h5) for r in raws) if x["category"] != "宽带"]
+        yield {"type": "start", "total": len(recs)}
         seen = {r["product_id"] for r in recs}
         inserted = updated = unchanged = 0
         changes = []  # 字段级变更流水，最后写入 product_changes
