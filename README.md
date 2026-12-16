@@ -108,6 +108,48 @@ docker compose exec -T haoka-web python sync_once.py   # 首次手动跑一次�
 
 注意：这条通道同步的是号卡平台的商品数据。若在本机管理后台手动改过知识库文档（`kb_docs`），仍需把本机 `haoka.db` 传到服务器覆盖，否则知识库修改不会同步过去。
 
+### 清理数据库里的宽带数据（一次性）
+
+历史同步把宽带商品也写进了库（旧宽带通道 + 手机卡通道里名称带「单宽/包年/FTTR/融合」的商品）。本项目只做流量卡，手机卡同步现已自动丢弃宽带类商品，存量用脚本清掉：
+
+```bash
+docker compose exec -T haoka-web python prune_broadband.py          # 先看统计，不删
+docker compose exec -T haoka-web python prune_broadband.py --yes    # 自动备份到 data/haoka-before-prune-<时间>.db 后删除
+```
+
+删除 products.category='宽带' 的商品及其详情、流量结构、变更记录、检索分块、FTS 与向量；手机卡/靓号和知识库文档不受影响。
+
+### 去掉知识库里的宽带话术（一次性）
+
+知识库文档「客户常见问题话术」里原本有一节「五、宽带」（写着"有，商品库里筛宽带就能看到"），顾客问宽带时 AI 会照答。商品清理后执行：
+
+```bash
+docker compose exec -T haoka-web python fix_kb_broadband.py          # 预览改动
+docker compose exec -T haoka-web python fix_kb_broadband.py --yes    # 备份后改写并重建该文档分块、补向量
+```
+
+只改这一篇文档，把「五、宽带」改为"只做手机流量卡，没有宽带业务"，并去掉隐藏收费条目里的宽带安装费说明；顾客端提示词也已明确"没有宽带业务"。
+
+### 顾客端体检（只读，随时可跑）
+
+```bash
+docker compose exec -T haoka-web python audit_customer.py
+```
+
+扫描商品库是否有宽带/非流量卡残留、顾客可见知识库块里有无宽带旧话术或内部敏感词、块/FTS/向量是否对齐、顾客端问宽带与佣金时的实际召回、榜单是否正常。输出末尾给出「需关注项」数量。
+
+### 清空数据库从头重建（可选，一次性）
+
+想彻底从干净状态重新拉一遍时用。会清空商品、详情、索引、日志**和知识库**（顾客端只靠商品数据 + 提示词回答），保留 `meta` 设置；之后由同步重新生成商品数据：
+
+```bash
+docker compose exec -T haoka-web python rebuild_db.py --yes   # 自动备份到 data/haoka-before-rebuild-<时间>.db
+docker compose exec -T haoka-web python sync_once.py          # 重新拉手机卡：商品 + 详情 + 分块 + 向量
+docker compose exec -T haoka-web python audit_customer.py     # 体检，确认「需关注项：0」
+```
+
+需要保留知识库时给 `rebuild_db.py` 加 `--keep-kb`。整个流程约 3~5 分钟（取决于详情接口与向量接口速度）；期间页面最好别访问。
+
 ### 手动更新数据库（本机改过知识库时）
 
 ```bash
