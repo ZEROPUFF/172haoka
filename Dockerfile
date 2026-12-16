@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir -i "$PIP_INDEX_URL" -r /app/backend/requirements.
 COPY cloud_app.py /app/backend/cloud_app.py
 COPY backend/ /app/backend/
 # 顾客端静态页：cloud_app.py 写死的路径是 /app/frontend/dist
-COPY index.html echarts.min.js china.json /app/frontend/dist/
+COPY index.html echarts.min.js china.json wechat-qr.jpg /app/frontend/dist/
 
 # 运行时挂载：/app/backend/config.json（密钥）、/app/data（haoka.db）
 RUN mkdir -p /app/data

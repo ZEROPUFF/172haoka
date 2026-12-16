@@ -8,7 +8,7 @@ DST="$(cd "$(dirname "$0")" && pwd)"
 
 [ -d "$SRC/backend/app" ] || { echo "找不到 release 目录：$SRC" >&2; exit 1; }
 
-cp -a "$SRC/cloud_app.py" "$SRC/index.html" "$SRC/echarts.min.js" "$SRC/china.json" "$DST/"
+cp -a "$SRC/cloud_app.py" "$SRC/index.html" "$SRC/echarts.min.js" "$SRC/china.json" "$SRC/wechat-qr.jpg" "$DST/"
 rm -rf "$DST/backend/app"
 cp -a "$SRC/backend/app" "$DST/backend/app"
 cp -a "$SRC/backend/requirements.txt" "$SRC/backend/schema.sql" "$DST/backend/"
