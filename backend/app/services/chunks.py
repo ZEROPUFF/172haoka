@@ -629,17 +629,28 @@ def refresh_after_sync(changed_ids=None):
     """
     from . import details, embed
     try:
+        print("[收尾] 补抓商品详情…", flush=True)
         out = {"details": details.refresh(changed_ids=changed_ids)}
+        print("[收尾] 补详情完成：%s" % out["details"], flush=True)
     except Exception as e:
         out = {"details": {"error": str(e)[:300]}}
-    out["index"] = rebuild_products()
+        print("[收尾] 补详情出错：%s" % e, flush=True)
+    try:
+        print("[收尾] 重建商品分块…", flush=True)
+        out["index"] = rebuild_products()
+    except Exception as e:
+        out["index"] = {"error": str(e)[:300]}
+        print("[收尾] 重建分块出错：%s" % e, flush=True)
     if not embed.enabled():
         out["embed"] = {"skipped": "未配置向量模型"}
         return out
     try:
+        print("[收尾] 增量补向量…", flush=True)
         out["embed"] = embed.run()
+        print("[收尾] 向量完成：%s" % out["embed"], flush=True)
     except Exception as e:
         out["embed"] = {"error": str(e)[:300]}
+        print("[收尾] 补向量出错：%s" % e, flush=True)
     return out
 
 

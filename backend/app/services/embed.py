@@ -120,6 +120,7 @@ def run(rebuild=False, check=False, conn=None):
         ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         written, errors = 0, []
         total_batches = (len(todo) + batch - 1) // batch
+        print("[向量] 待补 %d 条，共 %d 批（每批 %d）…" % (len(todo), total_batches, batch), flush=True)
         for i in range(0, len(todo), batch):
             group = todo[i:i + batch]
             try:
@@ -136,6 +137,10 @@ def run(rebuild=False, check=False, conn=None):
                     (cid, source, model, len(v), pack(v), ts))
             conn.commit()               # 每批落库：中途失败不会连累已完成的批次
             written += len(group)
+            b = i // batch + 1
+            if b % 10 == 0 or b == total_batches:
+                print("[向量] 进度 %d/%d 批，已写 %d 条，失败 %d 批" %
+                      (b, total_batches, written, len(errors)), flush=True)
 
         out = {"done": len(have) + written, "new": written}
         if errors:

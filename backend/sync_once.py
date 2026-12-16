@@ -129,8 +129,28 @@ def summarize(res):
 
 
 def run_products():
-    res = products.sync()
-    log("手机卡同步完成：" + summarize(res))
+    """走 sync_stream 是为了能打阶段日志：整个同步最慢的是收尾（补详情+补向量），
+    以前用 products.sync() 静默跑几分钟，看起来就像登录成功后卡死。"""
+    res, err = None, None
+    for ev in products.sync_stream():
+        t = ev.get("type")
+        if t == "start":
+            log("手机卡拉取完成，共 %s 条，开始入库…" % ev.get("total"))
+        elif t == "progress":
+            cur, total = ev.get("current", 0), ev.get("total", 0)
+            if cur % 500 == 0 or cur == total:
+                log("手机卡入库 %s/%s" % (cur, total))
+        elif t == "details":
+            log("手机卡入库完成，开始收尾：补抓详情 → 重建分块 → 增量补向量（最慢的一步，可能几分钟）…")
+        elif t == "done":
+            res = ev
+            log("手机卡同步完成：" + summarize(ev))
+        elif t == "error":
+            err = ev
+    if err:
+        if err.get("error") == "token_expired":
+            raise common.TokenExpired(err.get("message", ""))
+        raise RuntimeError(err.get("message", "手机卡同步失败"))
     return res
 
 
