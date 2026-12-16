@@ -278,7 +278,7 @@ def build_context(q, k=6, audience="agent", history=None):
     # 只有这一轮确实在问存量/点名了下架卡，才把下架卡的片段放进候选；
     # 默认推荐仍是纯在售，不被一千多张老卡挤掉 top-k。
     allow_offsale = hist or any(r["on_sale"] == 0 for r in prods)
-    chunks = retrieve.hybrid(q, k, allow_offsale=allow_offsale)
+    chunks = retrieve.hybrid(q, k, allow_offsale=allow_offsale, audience=audience)
     to_customer = audience == "customer"
     details = _detail_map([r["product_id"] for r in prods])
 

@@ -130,6 +130,14 @@ docker compose exec -T haoka-web python fix_kb_broadband.py --yes    # 备份后
 
 只改这一篇文档，把「五、宽带」改为"只做手机流量卡，没有宽带业务"，并去掉隐藏收费条目里的宽带安装费说明；顾客端提示词也已明确"没有宽带业务"。
 
+### 顾客端体检（只读，随时可跑）
+
+```bash
+docker compose exec -T haoka-web python audit_customer.py
+```
+
+扫描商品库是否有宽带/非流量卡残留、顾客可见知识库块里有无宽带旧话术或内部敏感词、块/FTS/向量是否对齐、顾客端问宽带与佣金时的实际召回、榜单是否正常。输出末尾给出「需关注项」数量。
+
 ### 手动更新数据库（本机改过知识库时）
 
 ```bash

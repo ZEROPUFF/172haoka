@@ -227,8 +227,20 @@ _ALLOW_WHERE = " WHERE (c.source <> 'product' OR p.product_id IS NOT NULL) "
 OFFSALE_WEIGHT = 0.8
 
 
-def text_search(q, k=6, allow_offsale=False):
-    where = _ALLOW_WHERE if allow_offsale else _LIVE_WHERE
+def _audience_sql(audience):
+    """顾客端只召回对客可见的知识库块：customer / shared。
+
+    agent 块是给代理商看的内部话术（佣金、结算、后台操作、上游口径），
+    顾客端请求 audience='customer'，绝不能把它们塞进【常见问题】和
+    sources 里给客户看。代理端保持原样（全部召回）。
+    """
+    if not audience or audience == "agent":
+        return ""
+    return " AND IFNULL(c.audience,'agent') <> 'agent' "
+
+
+def text_search(q, k=6, allow_offsale=False, audience="agent"):
+    where = (_ALLOW_WHERE if allow_offsale else _LIVE_WHERE) + _audience_sql(audience)
     conn = database.get_conn()
     try:
         chunks = conn.execute(
@@ -269,10 +281,10 @@ def text_search(q, k=6, allow_offsale=False):
     return [(s, c) for s, _, c in scored[:k]]
 
 
-def vector_search(q, k=6, allow_offsale=False):
+def vector_search(q, k=6, allow_offsale=False, audience="agent"):
     if not embed.enabled():
         return []
-    where = _ALLOW_WHERE if allow_offsale else _LIVE_WHERE
+    where = (_ALLOW_WHERE if allow_offsale else _LIVE_WHERE) + _audience_sql(audience)
     conn = database.get_conn()
     try:
         rows = conn.execute(
@@ -296,11 +308,11 @@ def vector_search(q, k=6, allow_offsale=False):
     return [(s, r) for s, r in scored[:k]]
 
 
-def hybrid(q, k=6, allow_offsale=False):
+def hybrid(q, k=6, allow_offsale=False, audience="agent"):
     merged = {}
-    for i, (s, r) in enumerate(vector_search(q, k, allow_offsale=allow_offsale)):
+    for i, (s, r) in enumerate(vector_search(q, k, allow_offsale=allow_offsale, audience=audience)):
         merged[r["chunk_id"]] = {"score": 0.55 * (s - i * 0.02), "row": r, "via": "vec"}
-    for s, r in text_search(q, k, allow_offsale=allow_offsale):
+    for s, r in text_search(q, k, allow_offsale=allow_offsale, audience=audience):
         d = merged.get(r["chunk_id"])
         if d is None:
             merged[r["chunk_id"]] = {"score": 0.45 * s, "row": r, "via": "text"}
