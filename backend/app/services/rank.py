@@ -53,7 +53,9 @@ def _row_out(r):
         "ratio": ratio,
         "area": d.get("area") or "",
         "disable_area": d.get("disable_area") or "",
-        "detail_url": d.get("detail_url") or d.get("exclusive_url") or "",
+        # 顾客端办理链接：带推广码的专属链接，没有时退回详情页
+        "order_url": d.get("exclusive_url") or d.get("detail_url") or "",
+        "detail_url": d.get("detail_url") or "",
         "on_sale": d.get("on_sale"),
     }
 
