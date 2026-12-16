@@ -41,7 +41,15 @@ class TokenExpired(Exception):
 def token():
     if not TOKEN_FILE.exists():
         raise TokenExpired("没有 token.json，请先登录后台")
-    return json.loads(TOKEN_FILE.read_text(encoding="utf-8"))["token"]
+    try:
+        data = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        raise TokenExpired("token.json 损坏，需要重新登录")
+    # 自动同步初始化时会先放一个 {} 占位，不能直接 ["token"] 否则是 KeyError
+    t = data.get("token") if isinstance(data, dict) else None
+    if not isinstance(t, str) or not t.strip():
+        raise TokenExpired("token.json 里没有有效 token，需要重新登录")
+    return t.strip()
 
 
 def api(path, data=None, method=None, retries=2):
@@ -125,11 +133,19 @@ def get_captcha():
 
 def login(code):
     user, pwd = config.credentials()
+    if not user or not pwd:
+        return False, "config.json 缺少 username / password"
     res = api_public("api/User/Login", method="POST",
                      data={"UserName": user, "PassWord": pwd, "Code": code})
     if res.get("code") != 0:
         return False, res.get("message")
-    d = res["data"]
-    TOKEN_FILE.write_text(json.dumps({"token": d["token"], "user": d}, ensure_ascii=False, indent=2),
+    d = res.get("data")
+    if not isinstance(d, dict):
+        return False, "登录返回格式异常: %s" % str(res)[:200]
+    t = (d.get("token") or d.get("Token") or d.get("access_token") or "").strip()
+    if not t:
+        return False, "登录返回里没有 token: %s" % ",".join(d.keys())[:100]
+    # 注意：token.json 在容器里是单文件 bind mount，不能用 rename 覆盖，只能原地写
+    TOKEN_FILE.write_text(json.dumps({"token": t, "user": d}, ensure_ascii=False, indent=2),
                           encoding="utf-8")
     return True, d
