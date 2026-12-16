@@ -631,7 +631,7 @@ function renderChat() {
       if (t.sources && t.sources.length) {
         const chips = t.sources.map(s => {
           const link = (s.type === 'product' && s.detail_url)
-            ? '<a href="' + esc(s.detail_url) + '" target="_blank" rel="noopener">详情 ↗</a>' : '';
+            ? '<a href="' + esc(s.detail_url) + '" target="_blank" rel="noopener">办理 ↗</a>' : '';
           return '<span>' + esc(s.title) + link + '</span>';
         }).join('');
         refsHtml = '<details class="refs"><summary>参考来源（' + t.sources.length + '）</summary><div class="src">' + chips + '</div></details>';
@@ -789,8 +789,9 @@ function renderRankCards() {
     const voice = it.voice_min ? '<span>通话 ' + esc(it.voice_min) + ' 分钟</span>' : '';
     const ban = it.disable_area
       ? '<div class="ban-pill">禁发：' + esc(it.disable_area.slice(0, 34)) + (it.disable_area.length > 34 ? '…' : '') + '</div>' : '';
-    const link = it.detail_url
-      ? '<div class="plan-foot"><a class="detail-btn" href="' + esc(it.detail_url) + '" target="_blank" rel="noopener">查看套餐详情 ↗</a></div>' : '';
+    const orderUrl = it.order_url || it.detail_url || '';
+    const link = orderUrl
+      ? '<div class="plan-foot"><a class="detail-btn" href="' + esc(orderUrl) + '" target="_blank" rel="noopener">点击办理 ↗</a></div>' : '';
 
     return '<article class="plan-card' + topCls + '">' +
       '<div>' +
