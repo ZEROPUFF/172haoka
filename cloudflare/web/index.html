@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>172号卡 · 问答助手</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --panel:#fff; --line:#e5e7eb; --text:#1f2937; --muted:#6b7280;
+    --accent:#2563eb; --accent-2:#eff6ff; --warn:#b45309; --warn-bg:#fffbeb;
+    --err:#dc2626; --ok:#059669;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.7 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+       background:var(--bg);color:var(--text)}
+  header{max-width:1180px;margin:0 auto;padding:16px 16px 0;display:flex;
+         align-items:center;justify-content:space-between;gap:12px}
+  h1{font-size:17px;margin:0;font-weight:600}
+  .status{font-size:12px;color:var(--muted)}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;
+       background:var(--ok)}
+  .dot.bad{background:var(--err)}
+  main{max-width:1180px;margin:12px auto 28px;padding:0 16px;
+       display:grid;grid-template-columns:340px 1fr;gap:16px}
+  @media(max-width:820px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .title{font-size:13px;font-weight:600;margin:0 0 12px;color:var(--muted)}
+  .seg{display:flex;gap:6px;margin-bottom:12px}
+  .seg button{flex:1;padding:7px 4px;border:1px solid var(--line);background:#fff;
+              border-radius:7px;cursor:pointer;font-size:13px;color:var(--muted)}
+  .seg button.on{border-color:var(--accent);background:var(--accent-2);color:var(--accent)}
+  textarea{width:100%;min-height:140px;resize:vertical;padding:10px 12px;
+           border:1px solid var(--line);border-radius:8px;font:inherit;outline:none}
+  textarea:focus{border-color:var(--accent)}
+  .actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  button.primary{background:var(--accent);color:#fff;border:none;border-radius:7px;
+                 padding:8px 16px;cursor:pointer;font-size:13px}
+  button.primary:disabled{opacity:.55;cursor:not-allowed}
+  button.ghost{background:#fff;border:1px solid var(--line);border-radius:7px;
+               padding:8px 12px;cursor:pointer;font-size:13px;color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px}
+  .warn{background:var(--warn-bg);color:var(--warn);border-radius:7px;padding:8px 10px;
+        font-size:12px;margin-bottom:10px}
+  .chat{display:flex;flex-direction:column;gap:14px;min-height:420px}
+  .empty{margin:auto;color:var(--muted);text-align:center;line-height:2}
+  .turn{border-bottom:1px solid var(--line);padding-bottom:14px}
+  .turn:last-child{border-bottom:none}
+  .q{background:var(--accent-2);border-radius:8px;padding:9px 12px;margin-bottom:9px;
+     white-space:pre-wrap;word-break:break-word}
+  .a{white-space:pre-wrap;word-break:break-word}
+  .err{color:var(--err)}
+  details{margin-top:9px;font-size:12px;color:var(--muted)}
+  summary{cursor:pointer;user-select:none}
+  .src{margin-top:6px}
+  .src span{display:inline-block;background:#f3f4f6;border-radius:5px;
+            padding:2px 8px;margin:0 4px 4px 0;font-size:12px}
+  .src a{color:var(--accent);text-decoration:none}
+  .src a:hover{text-decoration:underline}
+  .off{color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>172号卡 · 问答助手</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">连接中…</span></div>
+</header>
+<main>
+  <section class="card">
+    <p class="title">提问</p>
+    <div class="seg">
+      <button id="btnAgent" class="on">代理商视角</button>
+      <button id="btnCustomer">对客话术</button>
+    </div>
+    <div class="warn" id="warn" hidden>对客模式：答案会自动隐去佣金等内部信息</div>
+    <textarea id="q" placeholder="例如：29元以内200G的卡有哪些？河南能办吗？"></textarea>
+    <div class="actions">
+      <button class="primary" id="send">发送 (Ctrl+Enter)</button>
+      <button class="ghost" id="clearQ">清空</button>
+      <button class="ghost" id="newChat">新对话</button>
+    </div>
+    <div class="hint" id="hint">可以直接粘客户聊天记录，问完接着追问</div>
+  </section>
+
+  <section class="card chat" id="chat">
+    <div class="empty">还没有问答。左边输入问题开始。</div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let audience = 'agent';
+let turns = [];
+let loading = false;
+
+function setStatus(ok, text) {
+  $('dot').classList.toggle('bad', !ok);
+  $('statusText').textContent = text;
+}
+
+async function probe() {
+  try {
+    const r = await fetch('/health', { cache: 'no-store' });
+    setStatus(r.ok, r.ok ? '服务正常' : '服务异常');
+  } catch (e) {
+    setStatus(false, '连接失败');
+  }
+}
+probe();
+setInterval(probe, 30000);
+
+$('btnAgent').onclick = () => switchAudience('agent');
+$('btnCustomer').onclick = () => switchAudience('customer');
+function switchAudience(a) {
+  audience = a;
+  $('btnAgent').classList.toggle('on', a === 'agent');
+  $('btnCustomer').classList.toggle('on', a === 'customer');
+  $('warn').hidden = a !== 'customer';
+}
+$('clearQ').onclick = () => { $('q').value = ''; $('q').focus(); };
+$('newChat').onclick = () => { turns = []; render(); };
+$('q').addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); send(); }
+});
+$('send').onclick = send;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function render() {
+  const chat = $('chat');
+  if (!turns.length) {
+    chat.innerHTML = '<div class="empty">还没有问答。左边输入问题开始。</div>';
+    return;
+  }
+  chat.innerHTML = turns.map((t) => {
+    let body = t.error
+      ? '<div class="a err">' + esc(t.error) + '</div>'
+      : '<div class="a">' + esc(t.answer || '（空回答）') + '</div>';
+    if (t.sources && t.sources.length) {
+      const chips = t.sources.map((s) => {
+        if (s.type === 'product') {
+          const off = s.on_sale === 0 ? ' class="off"' : '';
+          const link = s.detail_url
+            ? ' <a href="' + esc(s.detail_url) + '" target="_blank" rel="noopener">详情↗</a>'
+            : '';
+          return '<span' + off + '>' + esc(s.title) + link + '</span>';
+        }
+        return '<span>' + esc(s.title) + (s.heading ? ' · ' + esc(s.heading) : '') + '</span>';
+      }).join('');
+      body += '<details><summary>本轮依据（' + t.sources.length + '条）</summary>' +
+              '<div class="src">' + chips + '</div></details>';
+    }
+    return '<div class="turn"><div class="q">' + esc(t.q) + '</div>' + body + '</div>';
+  }).join('');
+  chat.scrollTop = chat.scrollHeight;
+  $('hint').textContent = turns.length
+    ? '已带上前 ' + Math.min(turns.length, 10) + ' 轮上文，可直接追问'
+    : '可以直接粘客户聊天记录，问完接着追问';
+}
+
+async function send() {
+  const q = $('q').value.trim();
+  if (!q || loading) return;
+  loading = true;
+  $('send').disabled = true;
+  $('send').textContent = '思考中…';
+  turns.push({ q, answer: '', sources: [], error: '' });
+  render();
+  $('q').value = '';
+  const idx = turns.length - 1;
+  try {
+    const r = await fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        q, audience,
+        history: turns.slice(0, -1).filter(t => t.answer).map(t => ({q: t.q, a: t.answer})),
+      }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    const d = await r.json();
+    turns[idx].answer = d.answer || '';
+    turns[idx].sources = d.sources || [];
+    turns[idx].error = d.error || '';
+    setStatus(true, '服务正常');
+  } catch (e) {
+    turns[idx].error = '请求失败：' + e.message;
+    setStatus(false, '连接失败');
+  } finally {
+    loading = false;
+    $('send').disabled = false;
+    $('send').textContent = '发送 (Ctrl+Enter)';
+    render();
+  }
+}
+</script>
+</body>
+</html>

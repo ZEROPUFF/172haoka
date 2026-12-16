@@ -42,12 +42,31 @@ def _prepare(cfg=None, stream=False):
     return base, body, headers
 
 
+def _err_detail(e):
+    """把网关的 4xx/5xx 响应体解析成人看得懂的原因。
+
+    聚合站常用 404 + {"error":{"message":"Unknown model: 'xxx'","code":"model_not_found"}}
+    表示模型名写错；只抛一句 "HTTP Error 404: Not Found" 会让人完全无从下手。
+    """
+    try:
+        raw = e.read()
+        obj = json.loads(raw.decode("utf-8", "replace"))
+        err = obj.get("error") if isinstance(obj, dict) else None
+        msg = (err.get("message") if isinstance(err, dict) else None) or (
+            obj.get("message") if isinstance(obj, dict) else None)
+        if msg:
+            return f"HTTP {e.code}: {msg}"
+    except Exception:
+        pass
+    return f"HTTP {e.code}: {e.reason}"
+
+
 def call_llm(messages, cfg=None):
     """非流式调用，返回纯文本。429 / 5xx 自动退避重试，其余错误直接抛。"""
     base, body, headers = _prepare(cfg)
     body["messages"] = messages
 
-    last_err = None
+    last_detail = ""
     for attempt in range(RETRIES):
         req = urllib.request.Request(
             base + "/chat/completions",
@@ -62,7 +81,7 @@ def call_llm(messages, cfg=None):
                     raw = gzip.decompress(raw)
             return json.loads(raw.decode())["choices"][0]["message"]["content"]
         except urllib.error.HTTPError as e:
-            last_err = e
+            last_detail = _err_detail(e)
             if e.code == 429 or 500 <= e.code < 600:
                 wait = min(8.0, 1.0 * (2 ** attempt))
                 ra = e.headers.get("Retry-After")
@@ -71,8 +90,8 @@ def call_llm(messages, cfg=None):
                 if attempt < RETRIES - 1:
                     time.sleep(wait)
                     continue
-            raise
-    raise last_err
+            raise RuntimeError(last_detail) from e
+    raise RuntimeError(last_detail or "LLM 请求失败")
 
 
 def call_llm_stream(messages, cfg=None):
@@ -83,18 +102,21 @@ def call_llm_stream(messages, cfg=None):
     req = urllib.request.Request(base + "/chat/completions",
                                  data=json.dumps(body).encode(),
                                  headers=headers, method="POST")
-    with common.urlopen_direct(req, timeout=TIMEOUT) as r:
-        for raw in r:
-            line = raw.decode("utf-8", "replace").strip()
-            if not line or not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            try:
-                obj = json.loads(data)
-                delta = obj["choices"][0]["delta"].get("content")
-                if delta:
-                    yield delta
-            except Exception:
-                continue
+    try:
+        with common.urlopen_direct(req, timeout=TIMEOUT) as r:
+            for raw in r:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                    delta = obj["choices"][0]["delta"].get("content")
+                    if delta:
+                        yield delta
+                except Exception:
+                    continue
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(_err_detail(e)) from e

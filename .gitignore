@@ -36,3 +36,27 @@ data/xhs_bot*
 docs/_user_draft_*
 # 本地界面审查产物
 docs/ui-review.html
+
+# ---- Cloudflare 云端问答 ----
+# R2 / Worker 凭证，绝不进版本库
+cloudflare/r2.env
+cloudflare/.dev.vars
+# 构建时从 backend/app 复制的镜像代码副本
+cloudflare/container/app/
+# wrangler 本地状态
+cloudflare/.wrangler/
+
+# ---- release 部署包：密钥与数据库快照不进公开仓库 ----
+# release/backend/config.json 含 172 号卡后台密码 + LLM/embedding key
+release/backend/config.json
+# release/data/haoka.db 是业务数据库快照（商品、客户等）
+release/data/*.db
+release/data/*.db-wal
+release/data/*.db-shm
+
+# ---- 本地杂物 ----
+.idea/
+backend/*_dump.json
+backend/app.rar
+captcha.png
+

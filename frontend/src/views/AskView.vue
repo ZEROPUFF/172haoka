@@ -10,6 +10,15 @@
             <el-radio-button label="customer">对客话术</el-radio-button>
           </el-radio-group>
         </div>
+        <!-- 只有配了多套模型才出现，单套时不占用界面 -->
+        <div v-if="models.length > 1" class="model-row">
+          <span class="model-label">模型</span>
+          <el-select v-model="activeModel" size="small" :disabled="switching" style="flex: 1"
+            @change="onModelChange">
+            <el-option v-for="m in models" :key="m.id" :label="m.name" :value="m.id" />
+          </el-select>
+          <span class="model-hint">下一条提问生效，无需重启</span>
+        </div>
         <!-- 提示放在输入框上方：只在底部出现的话，切换模式会把发送/清空按钮顶下去 -->
         <el-alert
           v-if="audience === 'customer'"
@@ -123,7 +132,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, Loading } from '@element-plus/icons-vue'
 import { api } from '../api'
@@ -133,6 +142,37 @@ defineOptions({ name: 'AskView' })
 // 前端保留整段对话用于展示，发给后端时只带最近 10 轮（后端同样按 10 轮截断）。
 // 实际用法一次也就十几二十条客户消息，10 轮足够，不需要更复杂的压缩策略。
 const SENT_TURNS = 10
+
+// 多套模型：只做聊天切换。列表从 /api/settings 读（已脱敏，只取 id/name）。
+const models = ref([])
+const activeModel = ref('')
+const switching = ref(false)
+
+async function loadModels() {
+  try {
+    const res = await api.settings()
+    const P = Array.isArray(res.config?.llm_profiles) ? res.config.llm_profiles : []
+    models.value = P.map((p) => ({ id: p.id, name: p.name || p.model || p.id }))
+    activeModel.value = (res.config?.llm_active && models.value.some((m) => m.id === res.config.llm_active))
+      ? res.config.llm_active : (models.value[0]?.id || '')
+  } catch (e) { /* 拿不到配置就不显示切换，不影响正常提问 */ }
+}
+onMounted(loadModels)
+
+async function onModelChange(id) {
+  const prev = activeModel.value
+  switching.value = true
+  try {
+    await api.setLlmActive(id)
+    activeModel.value = id
+    ElMessage.success('已切换模型：' + (models.value.find((m) => m.id === id)?.name || id))
+  } catch (e) {
+    activeModel.value = prev
+    ElMessage.error('切换失败：' + e.message)
+  } finally {
+    switching.value = false
+  }
+}
 
 const question = ref('')
 const audience = ref('agent')
@@ -317,6 +357,13 @@ async function copyAnswer() {
 .audience-switch { flex: 0 0 auto; }
 /* 提示紧贴输入框上方，切换模式只挤压输入框高度，按钮位置不动 */
 .mode-tip { margin-bottom: 10px; flex: 0 0 auto; }
+
+.model-row {
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 10px; flex: 0 0 auto;
+}
+.model-label { flex: 0 0 auto; font-size: 13px; font-weight: 600; }
+.model-hint { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
 
 /* 输入框随卡片增高，和右侧对话区同高 */
 .q-input {

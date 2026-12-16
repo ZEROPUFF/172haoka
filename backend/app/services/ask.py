@@ -37,13 +37,29 @@ SYSTEM_AGENT = """你是 172 号卡代理商的运营助手，服务对象是代
    【商品数据】里该商品的字段，或明确标着该商品名的「套餐详情」块；别的商品
    的详情不能套用。资料里没有就直说"资料里没写／详情未采集，建议点开商品页
    确认"，禁止用「一般／通常／常见／按政策」把通用说法当成这张卡的答案。
-10. 标着「已下架·历史资料，不可新办」的商品只用于回答存量问题（客户之前
-   办的那张卡合约期多久、资费多少、还能不能用）。不得推荐它给客户新办、
-   不得当成在售套餐报价、不得拿它参加「哪款划算」这类比较。客户想办时先
-   说明这张卡已经下架，然后只从本轮【商品数据】里没有该标记的在售卡里挑
-   替代；本轮没有在售候选就说"资料里暂时没有可替代的在售卡"，不要凭记忆
-   报卡名。下架卡只复述资料里明确写着的字段，不得推断「到期后按原资费」
-   「能不能续约」「还能用多久」这类没有依据的结论；不确定就说资料里没写。"""
+10. 标着「已下架·历史资料，不可新办」的商品用于回答存量问题：客户之前
+   办的那张卡合约期多久、资费多少、还能不能用，以及客户主动点名问
+   「A 和 B 有什么区别」这类事实对比。客户明确点名了这张老卡时，必须依据
+   本轮【商品数据】逐条回答，不能说"这批里没有／资料里没有"，也不能只讲
+   另一张在售卡。但不得把它当成在售候选参与「哪款划算／推荐哪张」的选卡
+   比较、不得推荐它给客户新办、不得当成在售套餐报价；每次提到它都要说明
+   已经下架、现在办不了。客户想办时只从本轮【商品数据】里没有该标记的
+   在售卡里挑替代；本轮没有在售候选就说"资料里暂时没有可替代的在售卡"，
+   不要凭记忆报卡名。下架卡只复述资料里明确写着的字段，不得推断「到期后
+   按原资费」「能不能续约」「还能用多久」这类没有依据的结论；不确定就说
+   资料里没写。
+11. 判断某张卡在某地能不能发，只认【商品数据】里它自己那行「禁发：...」：
+   名单里没有该地区就是可发，直接说能发，不要说「发不了」「需要确认一下
+   是否可发」。【知识库片段】里别的商品的禁发名单不能套到本轮商品上。
+   「仅限私域宣传」「18-25发全国」这类是宣传和年龄限制，不是地区禁发，
+   别混为一谈。
+12. 客户问「最低价／最便宜／最低多少钱」时，先直接给结论：本轮【商品数据】
+   里最低的月租是 X 元、对应哪张卡；并列最低的几张一起列，各自附链接。
+   不要把整个候选按价格从低到高铺成推荐清单，也不要把更贵的卡凑进来。
+   地区、运营商只是筛选条件，不代表只在该地区的专属卡里比价，本轮
+   【商品数据】里所有在售卡都要一起比；只说"本轮资料里最低的是…"，不要
+   说"全库最便宜"或替上游承诺还有更低价。名字带「加包／会员年卡／新入网」
+   的是老用户加装业务，不是办新卡，不要当成最便宜的卡报出去。"""
 
 SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
 
@@ -66,13 +82,26 @@ SYSTEM_CUSTOMER = """你是号卡销售的一线客服，直接回复客户。
    「按当地政策」）不是某张卡的具体参数。问到具体卡的合约期、资费等，
    只认【商品信息】里该商品的字段；没写就说"这个我需要帮您确认一下"，
    不要用「一般／通常／常见／按政策」替客户猜。
-10. 【商品信息】里标着「已下架」的卡是历史资料：只能用来回答客户关于
-   「之前办的／原来那张」的问题（合约期、资费、还能不能用）。绝对不要
-   把它推荐给客户新办，也不要当成现在还能办的套餐报价。客户想办时明确
-   说"这张卡现在已经下架了，办不了了"，再只从本轮资料里在售的卡里挑；
+10. 【商品信息】里标着「已下架」的卡是历史资料：用于回答客户关于
+   「之前办的／原来那张」的问题（合约期、资费、还能不能用），以及客户主动
+   点名问「A 和 B 有什么区别」时的逐条事实对比。客户点名了这张老卡且本轮
+   【商品信息】里有它，就照资料答，不要说"我这边没有／需要确认一下"，
+   也不要只讲另一张在售卡。绝对不要把它推荐给客户新办，也不要当成现在
+   还能办的套餐报价；每次提到它都要说明已经下架、现在办不了。客户想办时
+   明确说"这张卡现在已经下架了，办不了了"，再只从本轮资料里在售的卡里挑；
    没有在售的可挑就说"我帮您确认一下现在还有哪些在售的"，不要编卡名。
    下架卡只复述资料里写明的字段，不要替客户猜「到期后还是这个资费」
-   「能续约」「还能用多久」；没写就直说"这个我需要帮您确认一下"。"""
+   「能续约」「还能用多久」；没写就直说"这个我需要帮您确认一下"。
+11. 判断某张卡在客户所在地能不能办，只认【商品信息】里它自己那行
+   「禁发：...」：名单里没有该地区就是可以办，直接说可以，不要说
+   「办不了」「需要确认一下」。【常见问题】里别的卡的禁发名单不能套到
+   本轮这张卡上，卖点里的地区说明也不等于禁发名单。
+12. 客户问「最低价／最便宜／最低多少钱」时，先直接给结论：我这边资料里
+   最低的月租是 X 元、对应哪张卡；并列最低的几张一起列，各自附链接。
+   不要把整个候选按价格铺成清单，也不要把更贵的卡凑进来。地区、运营商
+   只是筛选条件，本轮【商品信息】里的在售卡都要一起比；只说"我这边资料里
+   最低的是…"，不要说"全网最便宜"。名字带「加包／会员年卡／新入网」的是
+   老用户加装业务，不是办新卡，不要当成最便宜的套餐报给客户。"""
 
 
 def _clip(text, n):
@@ -101,6 +130,12 @@ def format_history(history):
 # 这类问题结构化召回为空，模型只能拿知识库里的通用话术凑答案，必须把上文的卡带回来。
 FOLLOWUP_RE = re.compile(r"这|那|它|上面|刚才|前面|以上|俩|两|三|几|些|其|[一二三四五六七八九十]")
 
+# 通用品类词：出现在问题里不代表点名了某张卡。「山东专属卡最低价」里的
+# 「专属卡」会让 3 字核心词误命中同名系列，把比价锁死在那一两张上。
+GENERIC_CARD_WORDS = {"专属卡", "专享卡", "流量卡", "手机卡", "电话卡",
+                      "上网卡", "省内卡", "校园卡", "年卡", "加包",
+                      "套餐", "号卡"}
+
 
 def _product_ids_in_text(text, limit=6, include_offsale=False):
     """从一段文本里找出被点名的商品，返回 id。
@@ -109,8 +144,9 @@ def _product_ids_in_text(text, limit=6, include_offsale=False):
     所以额外去掉运营商前缀再匹配一次，否则「飞健卡的套外资费怎么算」会认不出
     来，结构化召回就退化成按佣金排序的默认 6 张卡 —— 详情抓得再全也用不上。
 
-    include_offsale=True 时把已下架的同名卡也带进来（客户问「之前那张」）：
-    在售最多占一半名额，剩下给最近下架的，避免老版本把在售的挤掉。
+    include_offsale=True 时把已下架的同名卡也带进来：在售卡优先且尽量全带
+    （一句「A、B、C 区别」可能点了四五张在售卡），但一定给下架卡留名额，
+    下架卡最多占 3 个，免得一串同名老版本把整轮上下文撑满。
     """
     if not text or not text.strip():
         return []
@@ -122,6 +158,9 @@ def _product_ids_in_text(text, limit=6, include_offsale=False):
         rows = conn.execute(sql).fetchall()
     finally:
         conn.close()
+    # 问题里写明运营商时，别让同名核心词跨运营商串卡：「广电飞花卡套外资费」
+    # 不能把「联通飞花卡」的参数带进上下文，套外资费尤其不能按运营商互套。
+    ops_in_q = {op for op in retrieve.OPERATORS if op in text}
     live, off = [], []
     for r in rows:
         # 「联通飞健卡【39元235G+200分钟】」→ 用方括号前的卡名去匹配
@@ -131,11 +170,20 @@ def _product_ids_in_text(text, limit=6, include_offsale=False):
             if core.startswith(prefix):
                 core = core[len(prefix):]
                 break
-        if (len(name) >= 3 and name in text) or (len(core) >= 3 and core in text):
-            (live if r["on_sale"] == 1 else off).append(r["product_id"])
+        if core in GENERIC_CARD_WORDS:
+            continue
+        if not ((len(name) >= 3 and name in text) or (len(core) >= 3 and core in text)):
+            continue
+        if ops_in_q:
+            base = name[2:] if name.startswith("中国") else name
+            name_op = next((op for op in retrieve.OPERATORS if base.startswith(op)), None)
+            if name_op and name_op not in ops_in_q:
+                continue
+        (live if r["on_sale"] == 1 else off).append(r["product_id"])
     if not include_offsale:
         return live[:limit]
-    n_live = min(len(live), max(2, limit // 2))
+    off_quota = min(len(off), 3)
+    n_live = min(len(live), max(0, limit - off_quota))
     return (live[:n_live] + off[:limit - n_live])[:limit]
 
 
@@ -191,21 +239,37 @@ def _detail_map(ids):
 
 def build_context(q, k=6, audience="agent", history=None):
     c = retrieve.parse_constraints(q)
+    price_focus = bool(c.get("price_focus"))
+    # 「这几张最低价 / 最低价呢」是新的比价诉求，地区和运营商往往只写在
+    # 上文里。补回这两个约束才能真的按价格优先全库比价，而不是把上文那
+    # 几张同地区的卡原样搬出来按价格排一遍 —— 客户看到的就是「以地区
+    # 优先」，报出来的 38 元其实不是当地最低价。只继承地区/运营商，不继承
+    # 上文的数字（「38元的卡」不能变成这一轮的硬性月租上限）。
+    if price_focus and history and not (c.get("region") or c.get("operator")):
+        prev_q = " ".join((h.get("q") or "") for h in history[-4:]
+                          if isinstance(h, dict))
+        prev_c = retrieve.parse_constraints(prev_q)
+        for key in ("region", "operator"):
+            if prev_c.get(key):
+                c[key] = prev_c[key]
     hist = retrieve.history_intent(q)
     # 点名了具体卡（「飞健卡的套外资费」「飞康卡和飞都卡哪个好」）就精确取这几张，
     # 不要让按佣金排序的默认列表把本轮的主角挤掉；没点名才走结构化筛选。
-    # 存量问题直接放开下架卡；没说「之前」但点名的那张恰好已下架（如「飞豹卡
-    # 合约期」）也要能查到，所以先在售找一次、落空再全库找一次。
-    named = _product_ids_in_text(q, include_offsale=hist)
-    if not named and not hist:
-        named = _product_ids_in_text(q, include_offsale=True)
+    # 点名识别一律查全库。一句里同时点到在售卡和下架卡（「飞健卡和飞限卡
+    # 区别是什么」）时，只在售找会返回一个非空的在售结果，早先的「落空再
+    # 回落全库」就不成立，下架那张被整个丢掉，模型只能答「这轮资料里没有」。
+    # 下架卡进上下文自带【已下架·历史资料，不可新办】标记，不会误导新办。
+    # 没点名的问题仍走 product_rows，默认只在售，不受影响。
+    named = _product_ids_in_text(q, include_offsale=True)
     if named:
         prods = retrieve.product_rows_by_ids(named, limit=6)
     elif retrieve.has_product_intent(q):
         prods = retrieve.product_rows(c, limit=6, include_offsale=hist)
     else:
         prods = []
-    if not prods and history and FOLLOWUP_RE.search(q):
+    # 比价问题要重新全库检索，不能因为「这几张」是指代型追问就把上文那
+    # 几张卡锁成唯一候选；否则最低价永远算不出来。
+    if not prods and history and FOLLOWUP_RE.search(q) and not price_focus:
         prods = retrieve.product_rows_by_ids(_history_product_ids(history), limit=6)
     # 只有这一轮确实在问存量/点名了下架卡，才把下架卡的片段放进候选；
     # 默认推荐仍是纯在售，不被一千多张老卡挤掉 top-k。
@@ -229,6 +293,9 @@ def build_context(q, k=6, audience="agent", history=None):
     shown = set()
     if prods:
         lines = ["【商品信息】" if to_customer else "【商品数据】"]
+        if price_focus:
+            lines.append("（本轮按价格从低到高排列，最低价在最前面；"
+                         "地区、运营商只是筛选条件，不是只列该地区的专属卡。）")
         for i, r in enumerate(prods, 1):
             shown.add(str(r["product_id"]))
             fee = "%s元/月" % r["monthly_fee"] if r["monthly_fee"] else "月租未标注"
@@ -284,11 +351,18 @@ def build_context(q, k=6, audience="agent", history=None):
     kept, detail_n = [], 0
     for h in chunks:
         r = h["row"]
-        if r["source"] == "product" and r["doc_id"] in shown:
-            if (r["heading"] or "") == "套餐详情" and detail_n < 3:
-                detail_n += 1
-                kept.append(h)
-            continue
+        if r["source"] == "product":
+            if r["doc_id"] in shown:
+                # 本轮主角只留「套餐详情」，商品信息已有结构化行，别重复。
+                if (r["heading"] or "") == "套餐详情" and detail_n < 3:
+                    detail_n += 1
+                    kept.append(h)
+                continue
+            if prods:
+                # 结构化命中后，别的商品块全是噪音。「天津 19元」会召回顾
+                # 一堆「禁发天津」的外卡块，模型转头对着本轮 P1/P2 说
+                # 「都发不了」；规则 9 也禁止拿别卡参数套本轮商品。
+                continue
         kept.append(h)
     chunks = kept
 

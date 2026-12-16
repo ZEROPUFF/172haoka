@@ -24,8 +24,77 @@ def save_config(cfg):
     CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def llm_cfg():
-    return load_config().get("llm", {})
+# 多套对话模型：llm_profiles 是真源，llm_active 指向当前用的那套。
+# 旧的 "llm" 单对象保留为「激活项快照」，供直接读 config.json 的外部脚本
+# 使用；llm_cfg() 一律以 profiles 为准，避免两份配置各改各的导致漂移。
+LLM_PROFILE_FIELDS = ("base_url", "model", "api_key", "temperature",
+                      "max_tokens", "extra")
+
+
+def _normalize_profiles(c):
+    """整理 profiles 列表；老配置（只有 llm）或空列表时造一套默认项。"""
+    raw = c.get("llm_profiles")
+    if isinstance(raw, list) and raw:
+        out = []
+        for i, p in enumerate(raw):
+            if not isinstance(p, dict):
+                continue
+            d = {k: p[k] for k in LLM_PROFILE_FIELDS if k in p}
+            pid = str(p.get("id") or ("p%d" % (i + 1))).strip()
+            d["id"] = pid
+            d["name"] = (str(p.get("name") or "").strip()
+                         or str(d.get("model") or "").strip() or pid)
+            out.append(d)
+        if out:
+            return out
+    L = c.get("llm") or {}
+    return [{"id": "default",
+             "name": str(L.get("model") or "默认模型").strip(),
+             **{k: L[k] for k in LLM_PROFILE_FIELDS if k in L}}]
+
+
+def llm_profiles(c=None):
+    return _normalize_profiles(c if c is not None else load_config())
+
+
+def active_llm_id(c=None):
+    c = c if c is not None else load_config()
+    profiles = _normalize_profiles(c)
+    aid = str(c.get("llm_active") or "").strip()
+    if any(p["id"] == aid for p in profiles):
+        return aid
+    return profiles[0]["id"]
+
+
+def llm_cfg(c=None):
+    """当前激活的对话模型配置 —— 全项目唯一入口。
+
+    优先读 llm_profiles + llm_active；旧配置只有单个 llm 对象时原样返回。
+    问答、小红书、设置页测试连接都只调这里，切换模型不需要改任何调用点。
+    """
+    c = c if c is not None else load_config()
+    raw = c.get("llm_profiles")
+    if not (isinstance(raw, list) and raw):
+        return c.get("llm") or {}
+    profiles = _normalize_profiles(c)
+    aid = active_llm_id(c)
+    pick = next((p for p in profiles if p["id"] == aid), profiles[0])
+    return {k: v for k, v in pick.items() if k not in ("id", "name")}
+
+
+def profile_by_id(pid, c=None):
+    """按 id 取一整套配置（含 id/name），用于「测试这一套」。"""
+    c = c if c is not None else load_config()
+    for p in _normalize_profiles(c):
+        if p["id"] == str(pid):
+            return dict(p)
+    return None
+
+
+def sync_llm_snapshot(c):
+    """把激活项回写进旧的 llm 字段，保证外部读 config.json 不失效。"""
+    c["llm"] = dict(llm_cfg(c))
+    return c
 
 
 def embed_cfg():

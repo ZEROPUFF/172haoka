@@ -1,0 +1,48 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "haoka-ask",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-16",
+  "observability": { "enabled": true },
+
+  "containers": [
+    {
+      "class_name": "AskContainer",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./Dockerfile"
+        }
+      }
+    }
+  ],
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "ASK_CONTAINER", "class_name": "AskContainer" }
+    ]
+  },
+  "exports": {
+    "AskContainer": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS"
+  },
+
+  "vars": {
+    "R2_BUCKET": "haoka-data",
+    "R2_OBJECT_KEY": "haoka.db",
+    "LLM_BASE_URL": "https://api.deepseek.com/v1",
+    "LLM_MODEL": "deepseek-flash",
+    "EMBED_BASE_URL": "https://api.siliconflow.cn/v1",
+    "EMBED_MODEL": "BAAI/bge-m3"
+  }
+  // 以下用 secret 注入，不写在此文件：
+  // R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
+  // LLM_API_KEY, EMBED_API_KEY, WORKER_ADMIN_TOKEN
+}

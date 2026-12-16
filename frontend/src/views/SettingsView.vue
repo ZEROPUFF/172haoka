@@ -17,6 +17,26 @@
                 </div>
               </template>
               <el-form label-width="88px" label-position="right" @submit.prevent>
+                <el-form-item label="模型配置">
+                  <div class="profile-bar">
+                    <el-select v-model="editingId" placeholder="选择配置" style="flex: 1"
+                      @change="onEditProfile">
+                      <el-option v-for="p in profiles" :key="p.id"
+                        :label="p.name + (p.id === activeId ? '（当前使用）' : '')" :value="p.id" />
+                    </el-select>
+                    <el-button @click="addProfile">新增</el-button>
+                    <el-button :disabled="profiles.length <= 1" @click="removeProfile">删除</el-button>
+                  </div>
+                </el-form-item>
+                <el-form-item label="配置名称">
+                  <el-input v-model="profileName" placeholder="下拉里显示的名字，如 DeepSeek 日常" />
+                </el-form-item>
+                <el-form-item>
+                  <el-button size="small" type="success" plain :disabled="editingId === activeId"
+                    :loading="activating" @click="setActiveProfile">设为当前使用</el-button>
+                  <span class="field-hint">问答页也能随时切换，不用重启</span>
+                </el-form-item>
+                <div class="profile-sub">当前这套的参数</div>
                 <el-form-item label="服务商预设">
                   <el-select v-model="llmPreset" placeholder="手动填写" clearable style="width: 100%"
                     @change="applyLlmPreset">
@@ -539,7 +559,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, CircleCheckFilled, WarningFilled, Loading } from '@element-plus/icons-vue'
 import { api } from '../api'
 import EmptyState from '../components/EmptyState.vue'
@@ -551,6 +571,12 @@ const presets = reactive({ llm: [], embed: [] })
 const llmPreset = ref('')
 const embedPreset = ref('')
 const llm = reactive({ base_url: '', model: '', api_key: '', temperature: 0.3, max_tokens: 1200, extra: '' })
+// 多套对话模型：profiles 是真源，表单一次只编辑其中一套；activeId 是问答当前用的
+const profiles = ref([])
+const editingId = ref('')
+const activeId = ref('')
+const profileName = ref('')
+const activating = ref(false)
 const embed = reactive({ base_url: '', model: '', api_key: '' })
 const haoka = reactive({ site: '', api: '', username: '', password: '', proxy: '' })
 // 小红书判定：阈值 + 六类权重 + 人格文案（都是后端 config.xhs 里的字段）
@@ -734,11 +760,117 @@ function resetTone(name) {
 
 function applyLlmPreset(name) {
   const p = presets.llm.find((x) => x.name === name)
-  if (p) { llm.base_url = p.base_url || llm.base_url; llm.model = p.model || llm.model }
+  if (!p) return
+  llm.base_url = p.base_url || llm.base_url
+  llm.model = p.model || llm.model
+  // 预设的扩展参数（如关深度思考）要一起带进表单；切到没有 extra 的预设时
+  // 也要清掉上一套残留，否则会把 A 家的私有参数发给 B 家
+  llm.extra = p.extra ? JSON.stringify(p.extra, null, 2) : ''
 }
 function applyEmbedPreset(name) {
   const p = presets.embed.find((x) => x.name === name)
   if (p) { embed.base_url = p.base_url || embed.base_url; embed.model = p.model || embed.model }
+}
+
+// ---------------- 多套模型配置 ----------------
+// 表单一次只编辑 profiles 里的一套；切换/新增前先把表单收回数组，避免丢改动。
+function fillForm(p) {
+  llm.base_url = p.base_url || ''
+  llm.model = p.model || ''
+  llm.api_key = '' // 已配置则留空，避免回传明文
+  llm.temperature = p.temperature ?? 0.3
+  llm.max_tokens = p.max_tokens ?? 1200
+  llm.extra = p.extra ? JSON.stringify(p.extra, null, 2) : ''
+  profileName.value = p.name || ''
+}
+
+function syncFormToProfiles() {
+  const p = profiles.value.find((x) => x.id === editingId.value)
+  if (!p) return
+  p.name = profileName.value.trim() || p.model || p.id
+  p.base_url = llm.base_url
+  p.model = llm.model
+  p.temperature = llm.temperature
+  p.max_tokens = llm.max_tokens
+  if (llm.api_key) p.api_key = llm.api_key // 留空 = 保留原值（脱敏串）
+  if (llm.extra) {
+    try { p.extra = JSON.parse(llm.extra) } catch { throw new Error('扩展参数不是合法 JSON') }
+  } else delete p.extra
+}
+
+function onEditProfile(id) {
+  try { syncFormToProfiles() } catch (e) { ElMessage.error(e.message); return }
+  const p = profiles.value.find((x) => x.id === id)
+  if (p) fillForm(p)
+  llmPreset.value = ''
+  testMsg.value = ''
+}
+
+function addProfile() {
+  try { syncFormToProfiles() } catch (e) { ElMessage.error(e.message); return }
+  const id = 'p' + Date.now().toString(36)
+  profiles.value.push({
+    id, name: '新模型', base_url: '', model: '', api_key: '',
+    temperature: 0.3, max_tokens: 1200,
+  })
+  editingId.value = id
+  fillForm(profiles.value[profiles.value.length - 1])
+  llmPreset.value = ''
+  testMsg.value = ''
+  ElMessage.info('已新增一套，填好参数后点保存')
+}
+
+async function removeProfile() {
+  if (profiles.value.length <= 1) return
+  const p = profiles.value.find((x) => x.id === editingId.value)
+  try {
+    await ElMessageBox.confirm(`删除「${p?.name || editingId.value}」这套模型配置？`, '删除配置', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch { return }
+  profiles.value = profiles.value.filter((x) => x.id !== editingId.value)
+  if (activeId.value === editingId.value) activeId.value = profiles.value[0].id
+  editingId.value = profiles.value[0].id
+  fillForm(profiles.value[0])
+  llmPreset.value = ''
+  try {
+    await persistProfiles(false)
+    ElMessage.success('已删除')
+  } catch (e) { ElMessage.error('删除失败：' + e.message) }
+}
+
+async function setActiveProfile() {
+  activating.value = true
+  try {
+    // 先落盘未保存的编辑，否则后端切的是旧参数
+    await persistProfiles(false)
+    const res = await api.setLlmActive(editingId.value)
+    activeId.value = res.active
+    const name = profiles.value.find((p) => p.id === activeId.value)?.name || activeId.value
+    ElMessage.success('已切换为「' + name + '」')
+  } catch (e) {
+    ElMessage.error('切换失败：' + e.message)
+  } finally {
+    activating.value = false
+  }
+}
+
+async function persistProfiles(showMsg = true) {
+  syncFormToProfiles()
+  await api.saveSettings({
+    llm_profiles: profiles.value.map((p) => ({ ...p })),
+    llm_active: activeId.value,
+  })
+  // 重新拉一次，拿回脱敏后的 Key，并让 active 与后端对齐
+  const res = await api.settings()
+  const P = Array.isArray(res.config?.llm_profiles) ? res.config.llm_profiles : []
+  if (P.length) {
+    profiles.value = P.map((p) => ({ ...p }))
+    activeId.value = res.config.llm_active || P[0].id
+    if (!profiles.value.some((p) => p.id === editingId.value)) editingId.value = activeId.value
+    fillForm(profiles.value.find((p) => p.id === editingId.value) || profiles.value[0])
+  }
+  if (showMsg) ElMessage.success('大模型配置已保存')
 }
 
 async function load() {
@@ -748,12 +880,18 @@ async function load() {
     presets.embed = res.presets?.embed || []
     const c = res.config || {}
     const L = c.llm || {}
-    llm.base_url = L.base_url || ''
-    llm.model = L.model || ''
-    llm.api_key = '' // 已配置则留空，避免回传明文
-    llm.temperature = L.temperature ?? 0.3
-    llm.max_tokens = L.max_tokens ?? 1200
-    llm.extra = L.extra ? JSON.stringify(L.extra, null, 2) : ''
+    // 后端对旧配置会临时造一套 default（不写盘），这里直接用它初始化表单
+    const P = Array.isArray(c.llm_profiles) && c.llm_profiles.length
+      ? c.llm_profiles.map((p) => ({ ...p }))
+      : [{ id: 'default', name: L.model || '默认模型', base_url: L.base_url || '',
+           model: L.model || '', api_key: L.api_key || '',
+           temperature: L.temperature ?? 0.3, max_tokens: L.max_tokens ?? 1200,
+           ...(L.extra ? { extra: L.extra } : {}) }]
+    profiles.value = P
+    activeId.value = c.llm_active && P.some((p) => p.id === c.llm_active) ? c.llm_active : P[0].id
+    editingId.value = activeId.value
+    fillForm(P.find((p) => p.id === editingId.value) || P[0])
+    llmPreset.value = ''
     const E = c.embed || {}
     embed.base_url = E.base_url || ''
     embed.model = E.model || ''
@@ -789,13 +927,7 @@ async function loadState() {
 async function saveLlm() {
   savingLlm.value = true
   try {
-    const body = { llm: { ...llm } }
-    if (!body.llm.api_key) delete body.llm.api_key
-    if (body.llm.extra) {
-      try { body.llm.extra = JSON.parse(body.llm.extra) } catch { throw new Error('扩展参数不是合法 JSON') }
-    } else delete body.llm.extra
-    await api.saveSettings(body)
-    ElMessage.success('大模型配置已保存')
+    await persistProfiles(true)
     loadState()
   } catch (e) {
     ElMessage.error('保存失败：' + e.message)
@@ -868,11 +1000,19 @@ async function testLlm() {
   testing.value = true
   testMsg.value = ''
   try {
-    const body = { llm: { ...llm } }
-    if (!body.llm.api_key) delete body.llm.api_key
-    if (body.llm.extra) {
-      try { body.llm.extra = JSON.parse(body.llm.extra) } catch { throw new Error('扩展参数不是合法 JSON') }
-    } else delete body.llm.extra
+    // 测的是当前编辑的这一套（不保存）：后端按 profile_id 取真实 Key，
+    // 再用表单里尚未保存的字段覆盖
+    const body = {
+      profile_id: editingId.value,
+      llm: {
+        base_url: llm.base_url, model: llm.model,
+        temperature: llm.temperature, max_tokens: llm.max_tokens,
+      },
+    }
+    if (llm.api_key) body.llm.api_key = llm.api_key
+    if (llm.extra) {
+      try { body.llm.extra = JSON.parse(llm.extra) } catch { throw new Error('扩展参数不是合法 JSON') }
+    }
     const res = await api.testLlm(body)
     testOk.value = true
     testMsg.value = '连接成功：' + (res.reply || '')
@@ -1040,6 +1180,12 @@ onMounted(() => {
 .block :deep(.el-card__body) { padding: 16px 18px; }
 .card-head { display: flex; align-items: center; justify-content: space-between; }
 .field-hint { margin-left: 10px; font-size: 12px; color: var(--text-3); }
+.profile-bar { display: flex; align-items: center; gap: 8px; width: 100%; }
+.profile-sub {
+  margin: 2px 0 14px; padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px; color: var(--text-3);
+}
 
 .login-box { display: flex; flex-direction: column; gap: 12px; }
 

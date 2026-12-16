@@ -198,6 +198,7 @@ export const api = {
   xhsConfig: () => req('/api/xhs/config'),
   settings: () => req('/api/settings'),
   saveSettings: (body) => req('/api/settings', { method: 'POST', body: JSON.stringify(body) }),
+  setLlmActive: (id) => req('/api/settings/llm-active', { method: 'POST', body: JSON.stringify({ id }) }),
   testLlm: (body) => req('/api/settings/test-llm', { method: 'POST', timeout: 180000, body: JSON.stringify(body) }),
   captcha: () => req('/api/captcha'),
   login: (code) => req('/api/login', { method: 'POST', body: JSON.stringify({ code }) }),

@@ -643,10 +643,37 @@ def refresh_after_sync(changed_ids=None):
     return out
 
 
+def _cloud_publish():
+    """同步收尾的最后一环：把问答数据快照推到 Cloudflare。
+
+    没配 r2.env 就是没启用云端部署，静默跳过。配了但推送失败要明确报出来——
+    否则本机同步成功、云端还在用旧数据，使用者根本不知道。
+    """
+    from pathlib import Path
+    cloud_env = Path(__file__).resolve().parents[2] / "cloudflare" / "r2.env"
+    if not cloud_env.exists():
+        return {"skipped": "未启用云端（无 cloudflare/r2.env）"}
+    import subprocess
+    import sys
+    script = Path(__file__).resolve().parents[2] / "cloudflare" / "publish_snapshot.py"
+    try:
+        p = subprocess.run(
+            [sys.executable, str(script)], capture_output=True, text=True,
+            timeout=300, encoding="utf-8", errors="replace")
+        if p.returncode != 0:
+            return {"error": (p.stderr or p.stdout or "").strip()[:500]}
+        tail = [ln for ln in (p.stdout or "").splitlines() if ln.strip()][-3:]
+        return {"ok": True, "detail": " / ".join(tail)[:400]}
+    except Exception as e:
+        return {"error": str(e)[:300]}
+
+
 def safe_refresh_after_sync(changed_ids=None):
     """给同步入口用的兜底包装：索引刷新整个挂了也不能吞掉同步成功的结果。"""
     try:
-        return refresh_after_sync(changed_ids=changed_ids)
+        out = refresh_after_sync(changed_ids=changed_ids)
+        out["cloud"] = _cloud_publish()
+        return out
     except Exception as e:
         return {"error": str(e)[:300]}
 

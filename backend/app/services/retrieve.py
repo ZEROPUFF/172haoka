@@ -58,6 +58,13 @@ def parse_constraints(q):
     # 「越低越好 / 便宜 / 最省」→ 按月租升序
     if re.search(r"越低越好|越便宜越好|便宜|最低|最省|省钱|实惠|划算", q):
         c["sort"] = "fee_asc"
+    # 「最低价 / 最便宜 / 最低多少钱」是明确的比价诉求：客户要的是最低那档
+    # 多少钱、哪张卡，不是一张按价格排好的推荐清单。上层据此排除加装包、
+    # 强制价格升序，并约束模型的输出形式。
+    if re.search(r"最低价|最低多少钱|最低多少|最便宜|价格最低|哪个最便宜|"
+                 r"哪家最便宜|最低的|最划算的", q):
+        c["price_focus"] = True
+        c["sort"] = "fee_asc"
     if "宽带" in q:
         c["category"] = "宽带"
     elif re.search(r"[卡号]|手机|流量", q):
@@ -94,6 +101,13 @@ def product_rows(c, limit=10, include_offsale=False):
         if c.get("min_data"):
             where.append("p.data_gb >= ?")
             args.append(c["min_data"])
+        # 比价时排除存量加装业务：5 元「流量加包」、会员年卡、新入网套餐都
+        # 挂在 category='手机卡' 下，按月租升序会霸占前排，被误报成「最便宜
+        # 的卡」。名字特征明确，只在 price_focus 时生效，其它推荐问题照常可见。
+        if c.get("price_focus"):
+            where.append("(p.product_name NOT LIKE '%加包%' "
+                         "AND p.product_name NOT LIKE '%年卡%' "
+                         "AND p.product_name NOT LIKE '%新入网%')")
     if c.get("region"):
         reg = c["region"]
         prov = CITY_PROVINCE.get(reg, reg)
@@ -165,7 +179,8 @@ PRODUCT_HINTS = ("推荐", "办卡", "选卡", "哪款", "哪张", "哪个好", 
 
 def has_product_intent(q):
     c = parse_constraints(q)
-    if any(k in c for k in ("operator", "max_fee", "min_data", "region")):
+    if any(k in c for k in ("operator", "max_fee", "min_data", "region",
+                            "price_focus")):
         return True
     return any(h in q for h in PRODUCT_HINTS)
 
