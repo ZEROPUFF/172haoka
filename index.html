@@ -399,6 +399,68 @@
     font-size:12.5px;font-weight:500;opacity:0;pointer-events:none;transition:all .2s;z-index:100;
   }
   .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  /* ===== 移动端适配 ===== */
+  @media(max-width:720px){
+    html,body{-webkit-text-size-adjust:100%}
+    @supports (height:100dvh){ html,body{height:100dvh} }
+
+    /* 顶栏两行：品牌 + 状态一行，榜单/问答切换整行 */
+    .nav-inner{
+      height:auto;min-height:52px;padding:8px 14px;gap:8px 10px;
+      grid-template-columns:1fr auto;
+      grid-template-areas:"brand right" "seg seg";
+    }
+    .brand{grid-area:brand;min-width:0;gap:8px}
+    .logo{width:28px;height:28px;border-radius:8px}
+    .brand-name{font-size:15px;white-space:nowrap}
+    .brand-tag{display:none}
+    .nav-right{grid-area:right}
+    .status-text{display:inline}
+    .status-pill{padding:4px 9px;font-size:11.5px}
+    .icon-btn{padding:5px 10px}
+    .seg{grid-area:seg;display:flex;width:100%;padding:3px;border-radius:12px}
+    .seg button{
+      flex:1;justify-content:center;padding:7px 8px;font-size:13px;
+      border-radius:9px;gap:5px;
+    }
+
+    /* 问答页 */
+    .chat-shell{padding:0 14px}
+    .chat-stream{padding:20px 0 16px;gap:20px}
+    .hero{padding:16px 0 8px}
+    .msg-user .u-bubble{max-width:86%;padding:10px 14px;font-size:14px}
+    .msg-ai{gap:9px}
+    .ai-av{flex:0 0 28px;height:28px;border-radius:9px}
+    .ai-text{padding:12px 14px;font-size:14px;line-height:1.72}
+    .composer-wrap{padding:8px 0 calc(12px + env(safe-area-inset-bottom))}
+    .composer{padding:8px 8px 8px 14px;border-radius:18px}
+    .composer textarea{font-size:16px}
+    .composer-foot{font-size:11px;margin-top:6px}
+    .hint-kb{display:none}
+
+    /* 榜单页 */
+    .rank-wrap{margin:14px auto 32px;padding:0 14px}
+    .rank-header{margin-bottom:12px;gap:8px}
+    .rank-header h2{font-size:19px}
+    .rank-header p{font-size:12px;line-height:1.5;margin-top:2px}
+    .filter-bar{padding:10px 12px;gap:9px;border-radius:14px;margin-bottom:14px}
+    .filter-group{width:100%;gap:5px;flex-wrap:wrap}
+    .filter-label{font-size:11.5px;margin-right:1px}
+    .chip{padding:5px 11px;font-size:12px}
+    .prov-select{flex:1;min-width:0;font-size:16px;padding:6px 26px 6px 10px}
+    .rank-layout{display:flex;flex-direction:column;gap:12px;align-items:stretch}
+    .card-grid{order:1;gap:10px;width:100%}
+    .side-panel{order:2;width:100%}
+    #map{height:280px}
+    .plan-card{padding:14px;border-radius:15px;gap:12px}
+    .plan-title{font-size:14.5px;margin-top:6px}
+    .kpi-row{padding:9px 10px;gap:6px}
+    .kpi .v{font-size:16px}
+    .detail-btn{padding:10px 14px;font-size:13.5px}
+    .prov-grid{grid-template-columns:repeat(5,1fr)}
+    .toast{bottom:calc(16px + env(safe-area-inset-bottom))}
+  }
 </style>
 </head>
 <body>
@@ -453,7 +515,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
         </button>
       </div>
-      <div class="composer-foot" id="hint">Enter 发送 · Shift + Enter 换行 · 支持连续追问</div>
+      <div class="composer-foot" id="hint"><span class="hint-kb">Enter 发送 · Shift + Enter 换行 · </span>支持连续追问</div>
     </div>
   </div>
 </section>
@@ -632,6 +694,10 @@ function mdToHtml(src) {
 
 /* ===== 问答逻辑 ===== */
 const qEl = $('q');
+/* 手机端输入框较窄，换成更短的占位提示，避免折行被裁切 */
+if (window.matchMedia('(max-width:720px)').matches) {
+  qEl.placeholder = '输入问题，例如：29元以内哪张最值？';
+}
 function autoResize() {
   qEl.style.height = 'auto';
   qEl.style.height = Math.min(qEl.scrollHeight, 150) + 'px';
