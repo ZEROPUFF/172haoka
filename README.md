@@ -119,6 +119,17 @@ docker compose exec -T haoka-web python prune_broadband.py --yes    # 自动备�
 
 删除 products.category='宽带' 的商品及其详情、流量结构、变更记录、检索分块、FTS 与向量；手机卡/靓号和知识库文档不受影响。
 
+### 去掉知识库里的宽带话术（一次性）
+
+知识库文档「客户常见问题话术」里原本有一节「五、宽带」（写着"有，商品库里筛宽带就能看到"），顾客问宽带时 AI 会照答。商品清理后执行：
+
+```bash
+docker compose exec -T haoka-web python fix_kb_broadband.py          # 预览改动
+docker compose exec -T haoka-web python fix_kb_broadband.py --yes    # 备份后改写并重建该文档分块、补向量
+```
+
+只改这一篇文档，把「五、宽带」改为"只做手机流量卡，没有宽带业务"，并去掉隐藏收费条目里的宽带安装费说明；顾客端提示词也已明确"没有宽带业务"。
+
 ### 手动更新数据库（本机改过知识库时）
 
 ```bash
