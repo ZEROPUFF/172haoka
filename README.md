@@ -138,6 +138,19 @@ docker compose exec -T haoka-web python audit_customer.py
 
 扫描商品库是否有宽带/非流量卡残留、顾客可见知识库块里有无宽带旧话术或内部敏感词、块/FTS/向量是否对齐、顾客端问宽带与佣金时的实际召回、榜单是否正常。输出末尾给出「需关注项」数量。
 
+### 清空数据库从头重建（可选，一次性）
+
+想彻底从干净状态重新拉一遍时用。会保留知识库文档（`kb_docs` 17 篇）和设置（`meta`），清空商品/详情/索引/日志，之后由同步重新生成：
+
+```bash
+docker compose exec -T haoka-web python rebuild_db.py --yes   # 自动备份到 data/haoka-before-rebuild-<时间>.db
+docker compose exec -T haoka-web python fix_kb_broadband.py --yes   # 知识库宽带话术改新口径（可选）
+docker compose exec -T haoka-web python sync_once.py          # 重新拉手机卡：商品 + 详情 + 分块 + 向量
+docker compose exec -T haoka-web python audit_customer.py     # 体检，确认「需关注项：0」
+```
+
+整个流程约 3~5 分钟（取决于详情接口与向量接口速度）；期间页面最好别访问。
+
 ### 手动更新数据库（本机改过知识库时）
 
 ```bash
