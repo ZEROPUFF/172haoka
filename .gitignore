@@ -1,0 +1,15 @@
+# ---- 密钥与数据：绝不进仓库 ----
+# config.json 含 172 号卡后台密码 + LLM/embedding api_key
+backend/config.json
+# 数据库快照（商品/客户数据）
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# ---- 本地缓存 ----
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+.env

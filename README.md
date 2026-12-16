@@ -1,0 +1,104 @@
+# 172号卡 · 顾客端只读问答（Docker）
+
+172 号卡给顾客用的只读问答服务：**智能问答 + 地区性价比榜单**。
+自包含 Docker 部署，只需要 `docker compose`，不依赖主项目的管理后台、同步、小红书等功能。
+
+只注册这些接口，其余后台接口一律 404：
+
+- `GET /api/health`
+- `POST /api/ask`
+- `GET /api/rank?province=山东`
+- 以及静态顾客页（`/`、`/echarts.min.js`、`/china.json`）
+
+## 目录
+
+```
+Dockerfile            镜像定义（python:3.12-slim + fastapi）
+docker-compose.yml    端口 / 卷挂载
+cloud_app.py          只读入口
+backend/app/          检索、问答、榜单实现
+backend/{requirements.txt,schema.sql}
+index.html            顾客页（单文件）
+echarts.min.js        本地 ECharts（不依赖 CDN）
+china.json            本地省份轮廓 GeoJSON（不依赖外网）
+data/                 运行时放 haoka.db（不入库）
+backend/config.json   运行时放密钥（不入库）
+```
+
+**密钥和数据库不在仓库里**，需要在服务器本地各放一份：
+
+- `backend/config.json`：模型 Key（`embed` Key 必须有效）
+- `data/haoka.db`：业务数据库快照
+
+## 部署（服务器）
+
+```bash
+# 1. 拉代码（只拉 web 分支，不含管理后台等无关代码）
+git clone -b web --single-branch https://github.com/ZEROPUFF/172haoka.git ~/172haoka-web
+cd ~/172haoka-web
+
+# 2. 放入密钥与数据库（从本机 scp，或从旧目录复制）
+#    本机：
+#      scp release/backend/config.json root@<服务器IP>:~/172haoka-web/backend/
+#      scp release/data/haoka.db        root@<服务器IP>:~/172haoka-web/data/
+#    如果服务器上还有旧的 /opt/haoka 部署，也可以直接复制：
+#      cp /opt/haoka/backend/config.json ~/172haoka-web/backend/
+#      cp /opt/haoka/data/haoka.db       ~/172haoka-web/data/
+mkdir -p data
+
+# 3. 启动
+docker compose up -d --build
+```
+
+看到 `haoka-web` 状态为 healthy 即完成。访问 `http://<服务器IP>:8123`。
+
+> 之前用 systemd 装在 8123 的，先停掉免得端口冲突：
+> `systemctl disable --now haoka.service`（或在 compose 里换端口 `HAOKA_PORT=8124`）。
+
+国内构建慢可以指定 pip 源：
+
+```bash
+PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple docker compose up -d --build
+```
+
+## 验证
+
+```bash
+curl http://127.0.0.1:8123/api/health                       # {"ok":true}
+curl 'http://127.0.0.1:8123/api/rank?province=山东'        # 山东可办 Top10
+curl -I http://127.0.0.1:8123/echarts.min.js                # 200
+curl http://127.0.0.1:8123/api/settings                     # 404 = 后台没暴露
+```
+
+日志：`docker compose logs -f haoka-web`。
+
+## 日常更新
+
+代码更新（本机 `git push` 后，服务器）：
+
+```bash
+cd ~/172haoka-web
+git pull
+docker compose up -d --build
+```
+
+数据更新（本机同步完新库后）：
+
+```bash
+scp release/data/haoka.db root@<服务器IP>:~/172haoka-web/data/
+# 服务器：
+docker compose restart haoka-web
+```
+
+## 本分支如何维护
+
+本仓库的 **`web` 分支**是主项目 `main` 分支里 `release/` 的发布快照（独立历史，不含管理后台代码）。`main` 改动后，在本机执行：
+
+```bash
+./sync.sh                 # 默认从 ../haoka/release 同步
+# 或指定路径
+./sync.sh /path/to/haoka/release
+git add -A && git commit -m "..." && git push
+```
+
+推送目标就是 `origin web`。服务器只需 `git pull` 再 `docker compose up -d --build` 即可更新。

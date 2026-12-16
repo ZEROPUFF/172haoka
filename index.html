@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>172号卡 · AI 选卡助手</title>
+<style>
+  :root{
+    --bg:#fafafa;
+    --surface:#ffffff;
+    --surface-2:#f4f4f5;
+    --border:#e4e4e7;
+    --border-soft:#f0f0f2;
+    --ink:#09090b;
+    --ink-2:#3f3f46;
+    --muted:#71717a;
+    --accent:#2563eb;
+    --accent-2:#4f46e5;
+    --accent-soft:#eff6ff;
+    --price:#ea580c;
+    --green:#059669;
+    --green-soft:#ecfdf5;
+    --amber:#b45309;
+    --amber-soft:#fffbeb;
+    --red:#dc2626;
+    --red-soft:#fef2f2;
+    --shadow-xs:0 1px 2px rgba(9,9,11,.04);
+    --shadow-sm:0 4px 16px -2px rgba(9,9,11,.06), 0 1px 3px rgba(9,9,11,.04);
+    --shadow-lg:0 20px 48px -12px rgba(9,9,11,.12), 0 4px 12px rgba(9,9,11,.04);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%}
+  body{
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    color:var(--ink);
+    background:
+      radial-gradient(60% 40% at 50% -10%, rgba(37,99,235,.07), transparent 70%),
+      var(--bg);
+    -webkit-font-smoothing:antialiased;
+    display:flex;flex-direction:column;
+  }
+
+  ::-webkit-scrollbar{width:6px;height:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#d4d4d8;border-radius:99px}
+  ::-webkit-scrollbar-thumb:hover{background:#a1a1aa}
+
+  /* ===== 极简毛玻璃顶栏 ===== */
+  .nav{
+    position:sticky;top:0;z-index:40;
+    background:rgba(255,255,255,.78);
+    backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    border-bottom:1px solid var(--border);
+  }
+  .nav-inner{
+    max-width:1200px;margin:0 auto;height:60px;padding:0 20px;
+    display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;
+  }
+  .brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit}
+  .logo{
+    width:32px;height:32px;border-radius:9px;
+    background:linear-gradient(135deg,#09090b,#27272a);
+    color:#fff;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 2px 8px rgba(9,9,11,.18);
+  }
+  .brand-name{font-size:15.5px;font-weight:700;letter-spacing:-.2px}
+  .brand-tag{
+    font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);
+    padding:1px 7px;border-radius:99px;margin-left:2px;
+  }
+
+  .seg{
+    display:inline-flex;background:var(--surface-2);padding:3px;border-radius:99px;
+    border:1px solid var(--border);
+  }
+  .seg button{
+    border:none;background:transparent;border-radius:99px;padding:6px 18px;
+    font:inherit;font-size:13.5px;font-weight:500;color:var(--muted);
+    cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all .18s;
+  }
+  .seg button:hover{color:var(--ink)}
+  .seg button.on{
+    background:var(--surface);color:var(--ink);font-weight:600;
+    box-shadow:var(--shadow-xs);
+  }
+
+  .nav-right{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+  .status-pill{
+    display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);
+    background:var(--surface);border:1px solid var(--border);
+    padding:4px 10px;border-radius:99px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.2)}
+  .dot.bad{background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.2)}
+  .icon-btn{
+    border:1px solid var(--border);background:var(--surface);color:var(--ink-2);
+    border-radius:99px;padding:5px 12px;font:inherit;font-size:12.5px;font-weight:500;
+    cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .15s;
+  }
+  .icon-btn:hover{border-color:#a1a1aa;color:var(--ink);background:var(--surface-2)}
+  @media(max-width:720px){
+    .nav-inner{grid-template-columns:auto 1fr auto;padding:0 14px}
+    .brand-tag,.status-text{display:none}
+    .seg button{padding:6px 12px;font-size:13px}
+  }
+
+  .page{flex:1;display:flex;flex-direction:column;min-height:0}
+  .page[hidden]{display:none !important}
+
+  /* ===== 视图1：沉浸式 AI 问答 ===== */
+  .chat-shell{
+    flex:1;display:flex;flex-direction:column;
+    max-width:860px;width:100%;margin:0 auto;padding:0 20px;min-height:0;
+  }
+  .chat-stream{
+    flex:1;overflow-y:auto;padding:28px 0 24px;
+    display:flex;flex-direction:column;gap:24px;
+  }
+
+  .hero{margin:auto 0;padding:24px 0 10px;text-align:center;animation:fadeUp .35s ease}
+  .hero-badge{
+    display:inline-flex;align-items:center;gap:6px;
+    font-size:12px;font-weight:600;color:var(--accent);
+    background:var(--accent-soft);border:1px solid #dbeafe;
+    padding:4px 12px;border-radius:99px;margin-bottom:16px;
+  }
+  .hero h1{
+    margin:0 0 10px;font-size:32px;font-weight:800;letter-spacing:-.8px;line-height:1.25;
+    background:linear-gradient(120deg,#09090b 30%,#2563eb 100%);
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  }
+  .hero p{margin:0 auto 28px;max-width:480px;font-size:14.5px;color:var(--muted)}
+  @media(max-width:640px){.hero h1{font-size:25px}}
+
+  .prompt-grid{
+    display:grid;grid-template-columns:repeat(2,1fr);gap:10px;
+    max-width:680px;margin:0 auto;text-align:left;
+  }
+  @media(max-width:600px){.prompt-grid{grid-template-columns:1fr}}
+  .prompt-card{
+    border:1px solid var(--border);background:var(--surface);border-radius:14px;
+    padding:14px 16px;cursor:pointer;font:inherit;color:var(--ink);
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    box-shadow:var(--shadow-xs);transition:all .18s ease;
+  }
+  .prompt-card:hover{border-color:#93c5fd;transform:translateY(-2px);box-shadow:var(--shadow-sm)}
+  .prompt-card .pt{font-size:13.5px;font-weight:600;line-height:1.4}
+  .prompt-card .ps{font-size:12px;color:var(--muted);margin-top:2px}
+  .prompt-card .pa{
+    flex:0 0 26px;height:26px;border-radius:8px;background:var(--surface-2);color:var(--muted);
+    display:flex;align-items:center;justify-content:center;transition:all .18s;
+  }
+  .prompt-card:hover .pa{background:var(--accent);color:#fff}
+
+  .turn{display:flex;flex-direction:column;gap:18px;animation:fadeUp .25s ease}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  .msg-user{display:flex;justify-content:flex-end}
+  .msg-user .u-bubble{
+    max-width:78%;padding:11px 16px;border-radius:18px 18px 4px 18px;
+    background:#18181b;color:#fff;font-size:14.5px;line-height:1.65;
+    white-space:pre-wrap;word-break:break-word;
+    box-shadow:0 4px 14px rgba(9,9,11,.14);
+  }
+
+  .msg-ai{display:flex;gap:12px;align-items:flex-start}
+  .ai-av{
+    flex:0 0 32px;height:32px;border-radius:10px;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));
+    color:#fff;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 4px 12px rgba(37,99,235,.25);margin-top:2px;
+  }
+  .ai-body{flex:1;min-width:0}
+  .ai-text{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:4px 18px 18px 18px;padding:14px 18px;
+    font-size:14.5px;line-height:1.78;color:var(--ink);
+    white-space:pre-wrap;word-break:break-word;box-shadow:var(--shadow-xs);
+  }
+  .ai-text.err{color:var(--red);background:var(--red-soft);border-color:#fecaca}
+
+  .ai-meta{display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap}
+  .act-btn{
+    border:none;background:transparent;padding:4px 8px;border-radius:7px;
+    font:inherit;font-size:12px;color:var(--muted);cursor:pointer;
+    display:inline-flex;align-items:center;gap:4px;transition:all .15s;
+  }
+  .act-btn:hover{background:var(--surface-2);color:var(--ink)}
+
+  .refs{margin-top:8px;font-size:12px;color:var(--muted)}
+  .refs summary{cursor:pointer;user-select:none;outline:none;font-weight:500}
+  .refs .src{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
+  .refs .src span{
+    background:var(--surface);border:1px solid var(--border);border-radius:8px;
+    padding:4px 10px;font-size:12px;color:var(--ink-2);
+  }
+  .refs .src a{color:var(--accent);text-decoration:none;margin-left:6px;font-weight:600}
+  .refs .src a:hover{text-decoration:underline}
+
+  .typing{display:inline-flex;gap:5px;align-items:center;height:22px}
+  .typing i{width:6px;height:6px;border-radius:50%;background:var(--accent);opacity:.4;animation:bounce 1s infinite}
+  .typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}
+  @keyframes bounce{0%,60%,100%{transform:translateY(0);opacity:.35}30%{transform:translateY(-5px);opacity:1}}
+
+  .composer-wrap{
+    position:sticky;bottom:0;padding:12px 0 18px;
+    background:linear-gradient(180deg, rgba(250,250,250,0) 0%, var(--bg) 28%);
+  }
+  .composer{
+    background:var(--surface);border:1.5px solid var(--border);border-radius:20px;
+    padding:10px 10px 10px 16px;display:flex;align-items:flex-end;gap:10px;
+    box-shadow:var(--shadow-lg);transition:border-color .18s,box-shadow .18s;
+  }
+  .composer:focus-within{
+    border-color:var(--accent);
+    box-shadow:0 20px 48px -12px rgba(37,99,235,.16), 0 0 0 4px rgba(37,99,235,.08);
+  }
+  .composer textarea{
+    flex:1;border:none;outline:none;background:transparent;resize:none;
+    font:inherit;font-size:14.5px;line-height:1.55;color:var(--ink);
+    min-height:26px;max-height:150px;padding:6px 0;
+  }
+  .composer textarea::placeholder{color:#a1a1aa}
+  .send-btn{
+    flex:0 0 38px;height:38px;border-radius:13px;border:none;
+    background:#18181b;color:#fff;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;transition:all .16s;
+  }
+  .send-btn:hover{background:var(--accent);transform:scale(1.04)}
+  .send-btn:disabled{opacity:.4;cursor:not-allowed;transform:none;background:#71717a}
+  .composer-foot{text-align:center;font-size:11.5px;color:#a1a1aa;margin-top:8px}
+
+  /* ===== 视图2：现代比价榜单 + 纯轮廓中国地图 ===== */
+  .rank-wrap{max-width:1200px;width:100%;margin:22px auto 48px;padding:0 20px}
+  .rank-header{
+    display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;
+    gap:16px;margin-bottom:18px;
+  }
+  .rank-header h2{margin:0 0 4px;font-size:22px;font-weight:800;letter-spacing:-.4px}
+  .rank-header p{margin:0;font-size:13px;color:var(--muted)}
+
+  .filter-bar{
+    background:var(--surface);border:1px solid var(--border);border-radius:16px;
+    padding:12px 16px;margin-bottom:20px;box-shadow:var(--shadow-xs);
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;
+  }
+  .filter-group{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .filter-label{font-size:12px;font-weight:600;color:var(--muted);margin-right:2px}
+  .chip{
+    border:1px solid var(--border);background:var(--surface);border-radius:99px;
+    padding:5px 12px;font:inherit;font-size:12.5px;font-weight:500;color:var(--ink-2);
+    cursor:pointer;transition:all .15s;
+  }
+  .chip:hover{border-color:#a1a1aa;color:var(--ink)}
+  .chip.on{background:#18181b;border-color:#18181b;color:#fff}
+
+  .prov-select{
+    padding:6px 28px 6px 12px;border:1px solid var(--border);border-radius:99px;
+    font:inherit;font-size:12.5px;font-weight:600;background:var(--surface-2);color:var(--ink);
+    cursor:pointer;outline:none;
+  }
+  .prov-select:focus{border-color:var(--accent)}
+
+  .rank-layout{display:grid;grid-template-columns:380px 1fr;gap:20px;align-items:start}
+  @media(max-width:960px){.rank-layout{grid-template-columns:1fr}}
+
+  /* 左侧轮廓地图面板 */
+  .side-panel{
+    position:sticky;top:78px;
+    background:var(--surface);border:1px solid var(--border);border-radius:18px;
+    overflow:hidden;box-shadow:var(--shadow-xs);
+  }
+  @media(max-width:960px){.side-panel{position:static}}
+  .map-head{
+    padding:13px 16px;border-bottom:1px solid var(--border-soft);
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+  }
+  .map-head-title{font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:7px}
+  .map-cur-tag{
+    font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);
+    padding:2px 8px;border-radius:99px;
+  }
+  .map-reset{
+    border:1px solid var(--border);background:var(--surface);color:var(--ink-2);
+    border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;font-weight:500;
+    cursor:pointer;transition:all .15s;
+  }
+  .map-reset:hover{border-color:#18181b;background:#18181b;color:#fff}
+  #map{width:100%;height:390px;background:var(--surface);position:relative}
+  .map-loading{
+    height:100%;display:flex;align-items:center;justify-content:center;
+    color:var(--muted);font-size:13px;
+  }
+  .map-foot{
+    padding:9px 16px;border-top:1px solid var(--border-soft);
+    font-size:11.5px;color:var(--muted);text-align:center;background:var(--bg);
+  }
+
+  /* 离线降级省份网格 */
+  .prov-box{padding:16px;height:100%;overflow-y:auto}
+  .prov-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .prov-grid button{
+    border:1px solid var(--border-soft);background:var(--bg);border-radius:8px;
+    padding:7px 2px;font:inherit;font-size:12px;font-weight:500;color:var(--ink-2);
+    cursor:pointer;transition:all .14s;
+  }
+  .prov-grid button:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .prov-grid button.on{background:#18181b;border-color:#18181b;color:#fff;font-weight:600}
+
+  /* 右侧比价卡片网格 */
+  .card-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  @media(max-width:680px){.card-grid{grid-template-columns:1fr}}
+
+  .plan-card{
+    background:var(--surface);border:1px solid var(--border);border-radius:18px;
+    padding:18px;display:flex;flex-direction:column;gap:14px;
+    box-shadow:var(--shadow-xs);transition:all .2s ease;
+  }
+  .plan-card:hover{transform:translateY(-3px);box-shadow:var(--shadow-sm);border-color:#cbd5e1}
+  .plan-card.top1{border-color:#fdba74;background:linear-gradient(180deg,#fffdf9 0%,#ffffff 40%)}
+
+  .plan-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .rank-num{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:26px;height:26px;padding:0 7px;border-radius:8px;
+    background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:800;
+  }
+  .top1 .rank-num{background:linear-gradient(135deg,#f59e0b,#ea580c);color:#fff}
+  .top2 .rank-num{background:#3f3f46;color:#fff}
+  .top3 .rank-num{background:#a16207;color:#fff}
+
+  .plan-title{font-size:15px;font-weight:700;color:var(--ink);line-height:1.4;margin-top:8px}
+  .plan-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--surface-2);color:var(--ink-2)}
+  .badge.dx{background:#eff6ff;color:#1d4ed8}
+  .badge.yd{background:#ecfeff;color:#0e7490}
+  .badge.lt{background:#fef2f2;color:#b91c1c}
+  .badge.gd{background:#f5f3ff;color:#6d28d9}
+  .badge.crown{background:#fff7ed;color:var(--price);border:1px solid #fed7aa}
+
+  .kpi-row{
+    display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;
+    background:var(--bg);border:1px solid var(--border-soft);border-radius:12px;padding:10px 12px;
+  }
+  .kpi{display:flex;flex-direction:column}
+  .kpi .k{font-size:11px;color:var(--muted)}
+  .kpi .v{font-size:17px;font-weight:800;letter-spacing:-.3px;margin-top:1px}
+  .kpi .v small{font-size:11px;font-weight:500;margin-left:1px}
+  .kpi.p .v{color:var(--price)}
+  .kpi.d .v{color:var(--ink)}
+  .kpi.r .v{color:var(--green)}
+
+  .plan-extra{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .ban-pill{
+    font-size:11.5px;color:var(--amber);background:var(--amber-soft);
+    padding:3px 8px;border-radius:7px;line-height:1.4;
+  }
+
+  .plan-foot{margin-top:auto;padding-top:4px}
+  .detail-btn{
+    display:block;width:100%;text-align:center;text-decoration:none;
+    background:var(--surface-2);color:var(--ink);font-size:13px;font-weight:600;
+    padding:9px 14px;border-radius:10px;transition:all .16s;
+  }
+  .detail-btn:hover{background:#18181b;color:#fff}
+
+  .empty-state{
+    grid-column:1 / -1;text-align:center;padding:64px 20px;
+    background:var(--surface);border:1px dashed var(--border);border-radius:18px;
+    color:var(--muted);font-size:14px;
+  }
+
+  .skel{
+    background:linear-gradient(90deg,#f4f4f5 25%,#e4e4e7 50%,#f4f4f5 75%);
+    background-size:200% 100%;animation:shimmer 1.2s infinite;border-radius:8px;
+  }
+  @keyframes shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+  .toast{
+    position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(14px);
+    background:#18181b;color:#fff;padding:8px 16px;border-radius:99px;
+    font-size:12.5px;font-weight:500;opacity:0;pointer-events:none;transition:all .2s;z-index:100;
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="nav-inner">
+    <div class="brand">
+      <div class="logo">
+        <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M8 20a3.5 3.5 0 0 1 7 0M6 16a8 8 0 0 1 11 0M4.5 12a12 12 0 0 1 14 0" stroke="#fff" stroke-width="2.4" stroke-linecap="round" fill="none"/>
+          <circle cx="11.5" cy="24" r="2.4" fill="#fff"/>
+        </svg>
+      </div>
+      <span class="brand-name">172号卡</span>
+      <span class="brand-tag">AI 选卡</span>
+    </div>
+
+    <div class="seg" role="tablist">
+      <button id="tabAsk" class="on" onclick="switchTab('ask')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.7 9.7 0 0 1-3-.5L3 21l1.6-4.5A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        智能问答
+      </button>
+      <button id="tabRank" onclick="switchTab('rank')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10M18 20V4M6 20v-4"/></svg>
+        性价比榜单
+      </button>
+    </div>
+
+    <div class="nav-right">
+      <button class="icon-btn" id="newChat" title="开启新对话">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+        新对话
+      </button>
+      <div class="status-pill" title="后端服务状态">
+        <span class="dot" id="dot"></span>
+        <span class="status-text" id="statusText">连接中</span>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- 视图 1：沉浸式 AI 问答 -->
+<section id="viewAsk" class="page">
+  <div class="chat-shell">
+    <div class="chat-stream" id="chat"></div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <textarea id="q" rows="1" placeholder="问我任何流量卡问题，例如：29元以内流量最多的是哪张？河南能办吗？"></textarea>
+        <button class="send-btn" id="send" title="发送 (Enter)">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+      <div class="composer-foot" id="hint">Enter 发送 · Shift + Enter 换行 · 支持连续追问</div>
+    </div>
+  </div>
+</section>
+
+<!-- 视图 2：现代比价榜单 + 纯轮廓地图 -->
+<section id="viewRank" class="page" hidden>
+  <div class="rank-wrap">
+    <div class="rank-header">
+      <div>
+        <h2 id="rankTitle">全国高性价比流量卡榜</h2>
+        <p>按每元可获得流量（G/元）实时排序，点击地图省份即可快速筛选</p>
+      </div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-group" id="opFilters">
+        <span class="filter-label">运营商</span>
+        <button class="chip on" data-op="">全部</button>
+        <button class="chip" data-op="电信">电信</button>
+        <button class="chip" data-op="移动">移动</button>
+        <button class="chip" data-op="联通">联通</button>
+        <button class="chip" data-op="广电">广电</button>
+      </div>
+
+      <div class="filter-group" id="priceFilters">
+        <span class="filter-label">月租</span>
+        <button class="chip on" data-fee="0">不限</button>
+        <button class="chip" data-fee="29">≤ 29元</button>
+        <button class="chip" data-fee="39">≤ 39元</button>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">地区</span>
+        <select class="prov-select" id="provinceSel" onchange="onProvinceChange()">
+          <option value="">全国通用</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="rank-layout">
+      <aside class="side-panel">
+        <div class="map-head">
+          <div class="map-head-title">
+            <span>省份轮廓筛选</span>
+            <span class="map-cur-tag" id="mapCurTag">全国</span>
+          </div>
+          <button class="map-reset" onclick="pickProvince('')">重置全国</button>
+        </div>
+        <div id="map"><div class="map-loading">正在加载中国地图轮廓…</div></div>
+        <div class="map-foot">点击省份查看当地可办号卡 · 再次点击取消选中</div>
+      </aside>
+      <div class="card-grid" id="rankList"></div>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const audience = 'customer';
+let turns = [];
+let loading = false;
+
+/* 榜单 & 轮廓地图状态 */
+let rankReady = false;
+let mapChart = null;
+let provinceFullMap = {}; // 简称 -> GeoJSON 全称，如 "河南" -> "河南省"
+let currentProvince = '';
+let rawRankItems = [];
+let filterOp = '';
+let filterMaxFee = 0;
+
+const PROVINCES = ['北京','天津','河北','山西','内蒙古','辽宁','吉林','黑龙江','上海','江苏',
+  '浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','广西','海南','重庆','四川',
+  '贵州','云南','西藏','陕西','甘肃','青海','宁夏','新疆'];
+
+const QUICK_PROMPTS = [
+  { t: '29元以内流量最多的是哪张？', s: '高性价比平价套餐推荐' },
+  { t: '无限流量的卡有哪些？', s: '重度用网 / 不限速需求' },
+  { t: '能够办副卡的是哪张？', s: '多设备共享流量方案' },
+  { t: '哪些卡不支持发北京？', s: '查询禁发地区与发货规则' },
+];
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+}
+
+function setStatus(ok, text) {
+  $('dot').classList.toggle('bad', !ok);
+  $('statusText').textContent = text;
+}
+async function probe() {
+  try {
+    const r = await fetch('/api/health', { cache: 'no-store' });
+    setStatus(r.ok, r.ok ? '在线' : '离线');
+  } catch (e) { setStatus(false, '离线'); }
+}
+probe(); setInterval(probe, 30000);
+
+function switchTab(which) {
+  const isAsk = which === 'ask';
+  $('tabAsk').classList.toggle('on', isAsk);
+  $('tabRank').classList.toggle('on', !isAsk);
+  $('viewAsk').hidden = !isAsk;
+  $('viewRank').hidden = isAsk;
+  $('newChat').style.display = isAsk ? 'inline-flex' : 'none';
+  if (!isAsk) {
+    initRank();
+    setTimeout(() => mapChart && mapChart.resize(), 60);
+  }
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* ===== 问答逻辑 ===== */
+const qEl = $('q');
+function autoResize() {
+  qEl.style.height = 'auto';
+  qEl.style.height = Math.min(qEl.scrollHeight, 150) + 'px';
+}
+qEl.addEventListener('input', autoResize);
+qEl.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+$('send').onclick = send;
+$('newChat').onclick = () => {
+  if (!turns.length) return;
+  turns = [];
+  renderChat();
+  qEl.focus();
+  showToast('已开启新对话');
+};
+
+function askQuick(text) {
+  qEl.value = text;
+  autoResize();
+  if (!loading) send();
+}
+
+async function copyAnswer(idx) {
+  const text = turns[idx]?.answer;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('已复制回答');
+  } catch { showToast('复制失败'); }
+}
+
+const AI_ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L15 8.5L22 9.3L17 14L18.2 21L12 17.7L5.8 21L7 14L2 9.3L9 8.5L12 2Z"/></svg>';
+
+function renderChat() {
+  const chat = $('chat');
+  if (!turns.length) {
+    chat.innerHTML =
+      '<div class="hero">' +
+        '<div class="hero-badge">实时资费库 · 智能匹配</div>' +
+        '<h1>找到最适合你的那张流量卡</h1>' +
+        '<p>告诉我你的月租预算、流量需求或收货省份，我来为你对比筛选最新可办套餐</p>' +
+        '<div class="prompt-grid">' +
+          QUICK_PROMPTS.map(p =>
+            '<button class="prompt-card" onclick="askQuick(\'' + esc(p.t) + '\')">' +
+              '<div><div class="pt">' + esc(p.t) + '</div><div class="ps">' + esc(p.s) + '</div></div>' +
+              '<span class="pa">→</span>' +
+            '</button>'
+          ).join('') +
+        '</div>' +
+      '</div>';
+    return;
+  }
+
+  chat.innerHTML = turns.map((t, idx) => {
+    let aiContent;
+    if (t.error) {
+      aiContent = '<div class="ai-text err">' + esc(t.error) + '</div>';
+    } else if (!t.answer) {
+      aiContent = '<div class="ai-text"><span class="typing"><i></i><i></i><i></i></span></div>';
+    } else {
+      let refsHtml = '';
+      if (t.sources && t.sources.length) {
+        const chips = t.sources.map(s => {
+          const link = (s.type === 'product' && s.detail_url)
+            ? '<a href="' + esc(s.detail_url) + '" target="_blank" rel="noopener">详情 ↗</a>' : '';
+          return '<span>' + esc(s.title) + link + '</span>';
+        }).join('');
+        refsHtml = '<details class="refs"><summary>参考来源（' + t.sources.length + '）</summary><div class="src">' + chips + '</div></details>';
+      }
+      aiContent =
+        '<div class="ai-text">' + esc(t.answer) + '</div>' +
+        '<div class="ai-meta">' +
+          '<button class="act-btn" onclick="copyAnswer(' + idx + ')">' +
+            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+            '复制' +
+          '</button>' +
+        '</div>' + refsHtml;
+    }
+
+    return '<div class="turn">' +
+      '<div class="msg-user"><div class="u-bubble">' + esc(t.q) + '</div></div>' +
+      '<div class="msg-ai"><div class="ai-av">' + AI_ICON + '</div><div class="ai-body">' + aiContent + '</div></div>' +
+    '</div>';
+  }).join('');
+
+  chat.scrollTop = chat.scrollHeight;
+}
+renderChat();
+
+async function send() {
+  const q = qEl.value.trim();
+  if (!q || loading) return;
+  loading = true;
+  $('send').disabled = true;
+  turns.push({ q, answer: '', sources: [], error: '' });
+  qEl.value = '';
+  autoResize();
+  renderChat();
+
+  const idx = turns.length - 1;
+  try {
+    const r = await fetch('/api/ask', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        q, audience,
+        history: turns.slice(0, -1).filter(t => t.answer).map(t => ({ q: t.q, a: t.answer }))
+      }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    turns[idx].answer = d.answer || '';
+    turns[idx].sources = d.sources || [];
+    turns[idx].error = d.error || '';
+    setStatus(true, '在线');
+  } catch (e) {
+    console.error('问答失败:', e);
+    turns[idx].error = '抱歉，服务暂时不可用，请稍后再试。';
+    setStatus(false, '离线');
+  } finally {
+    loading = false;
+    $('send').disabled = false;
+    renderChat();
+  }
+}
+
+/* ===== 榜单筛选 & 轮廓中国地图 ===== */
+$('opFilters').addEventListener('click', (e) => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  filterOp = btn.dataset.op;
+  $('opFilters').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b === btn));
+  renderRankCards();
+});
+
+$('priceFilters').addEventListener('click', (e) => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  filterMaxFee = Number(btn.dataset.fee) || 0;
+  $('priceFilters').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b === btn));
+  renderRankCards();
+});
+
+function initRank() {
+  if (!rankReady) {
+    PROVINCES.forEach(p => {
+      const o = document.createElement('option'); o.value = p; o.textContent = p;
+      $('provinceSel').appendChild(o);
+    });
+    rankReady = true;
+    initChinaOutlineMap();
+    loadRank('');
+  }
+}
+
+function updateMapHighlight(shortName) {
+  if (!mapChart) return;
+  const fullName = provinceFullMap[shortName] || '';
+  mapChart.setOption({
+    geo: {
+      regions: fullName ? [{
+        name: fullName,
+        itemStyle: { areaColor: '#2563eb', borderColor: '#1d4ed8', borderWidth: 1.3 },
+        label: { show: true, color: '#ffffff', fontSize: 11, fontWeight: 700 }
+      }] : []
+    }
+  });
+}
+
+function syncProvinceUI(p) {
+  currentProvince = p;
+  $('provinceSel').value = p;
+  $('rankTitle').textContent = (p || '全国') + '高性价比流量卡榜';
+  $('mapCurTag').textContent = p || '全国';
+  updateMapHighlight(p);
+  document.querySelectorAll('#map .prov-grid button').forEach(b => b.classList.toggle('on', b.textContent === p));
+}
+
+function onProvinceChange() { pickProvince($('provinceSel').value); }
+function pickProvince(p) {
+  syncProvinceUI(p);
+  loadRank(p);
+}
+
+function opBadgeClass(op) {
+  if (!op) return '';
+  if (op.includes('电信')) return ' dx';
+  if (op.includes('移动')) return ' yd';
+  if (op.includes('联通')) return ' lt';
+  if (op.includes('广电')) return ' gd';
+  return '';
+}
+
+function renderRankSkeleton() {
+  $('rankList').innerHTML = Array(4).fill(
+    '<div class="plan-card">' +
+      '<div class="skel" style="width:45%;height:20px"></div>' +
+      '<div class="skel" style="width:100%;height:56px"></div>' +
+      '<div class="skel" style="width:100%;height:36px"></div>' +
+    '</div>'
+  ).join('');
+}
+
+function renderRankCards() {
+  const list = $('rankList');
+  const filtered = rawRankItems.filter(it => {
+    if (filterOp && !(it.operator || '').includes(filterOp)) return false;
+    if (filterMaxFee && Number(it.monthly_fee) > filterMaxFee) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = '<div class="empty-state">当前筛选条件下暂无匹配号卡，试试放宽月租或切换地区吧。</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map((it, i) => {
+    const topCls = i < 3 ? ' top' + (i + 1) : '';
+    const areaTag = it.area && !['随机','收货地为归属地',''].includes(it.area)
+      ? '<span class="badge">' + esc(it.area) + '</span>' : '';
+    const voice = it.voice_min ? '<span>通话 ' + esc(it.voice_min) + ' 分钟</span>' : '';
+    const ban = it.disable_area
+      ? '<div class="ban-pill">禁发：' + esc(it.disable_area.slice(0, 34)) + (it.disable_area.length > 34 ? '…' : '') + '</div>' : '';
+    const link = it.detail_url
+      ? '<div class="plan-foot"><a class="detail-btn" href="' + esc(it.detail_url) + '" target="_blank" rel="noopener">查看套餐详情 ↗</a></div>' : '';
+
+    return '<article class="plan-card' + topCls + '">' +
+      '<div>' +
+        '<div class="plan-top">' +
+          '<div class="plan-badges">' +
+            '<span class="rank-num">#' + (i + 1) + '</span>' +
+            '<span class="badge' + opBadgeClass(it.operator) + '">' + esc(it.operator) + '</span>' +
+            areaTag +
+            (i === 0 ? '<span class="badge crown">性价比榜首</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="plan-title">' + esc(it.name) + '</div>' +
+      '</div>' +
+      '<div class="kpi-row">' +
+        '<div class="kpi p"><span class="k">月租</span><span class="v">' + esc(it.monthly_fee) + '<small>元</small></span></div>' +
+        '<div class="kpi d"><span class="k">总流量</span><span class="v">' + esc(it.data_gb) + '<small>G</small></span></div>' +
+        '<div class="kpi r"><span class="k">性价比</span><span class="v">' + esc(it.ratio) + '<small>G/元</small></span></div>' +
+      '</div>' +
+      ((voice || ban) ? '<div class="plan-extra">' + voice + ban + '</div>' : '') +
+      link +
+    '</article>';
+  }).join('');
+}
+
+async function loadRank(province) {
+  renderRankSkeleton();
+  try {
+    const r = await fetch('/api/rank?province=' + encodeURIComponent(province), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    rawRankItems = data.items || [];
+    renderRankCards();
+  } catch (e) {
+    console.error('榜单加载失败:', e);
+    $('rankList').innerHTML = '<div class="empty-state">榜单暂时不可用，请稍后再试。</div>';
+  }
+}
+
+/* 离线兜底：省份按钮网格 */
+function renderProvinceGrid(box) {
+  box.style.height = 'auto';
+  box.innerHTML =
+    '<div class="prov-box">' +
+      '<div class="prov-grid">' +
+        PROVINCES.map(p =>
+          '<button class="' + (currentProvince === p ? 'on' : '') + '" onclick="pickProvince(this.textContent)">' + p + '</button>'
+        ).join('') +
+      '</div>' +
+    '</div>';
+}
+
+/* 动态加载脚本 */
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+/* 纯轮廓矢量中国地图（ECharts + 本地 GeoJSON，离线可用） */
+async function initChinaOutlineMap() {
+  const box = $('map');
+  try {
+    if (!window.echarts) {
+      await loadScript('./echarts.min.js');
+    }
+    const res = await fetch('./china.json');
+    if (!res.ok) throw new Error('GeoJSON 请求失败');
+    const chinaGeo = await res.json();
+
+    // 建立「简称 -> 全称」映射，方便与下拉框同步高亮
+    (chinaGeo.features || []).forEach(f => {
+      const full = f.properties && f.properties.name;
+      if (!full) return;
+      const clean = full.replace(/(省|市|自治区|壮族|回族|维吾尔|特别行政区)/g, '');
+      const hit = PROVINCES.find(p => clean.startsWith(p) || p.startsWith(clean));
+      if (hit) provinceFullMap[hit] = full;
+    });
+
+    echarts.registerMap('china', chinaGeo);
+    box.innerHTML = '';
+    mapChart = echarts.init(box);
+
+    mapChart.setOption({
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: '#18181b',
+        borderWidth: 0,
+        padding: [6, 11],
+        textStyle: { color: '#fff', fontSize: 12 },
+        formatter: (params) => {
+          const clean = (params.name || '').replace(/(省|市|自治区|壮族|回族|维吾尔|特别行政区)/g, '');
+          const hit = PROVINCES.find(p => clean.startsWith(p) || p.startsWith(clean));
+          if (!hit) return esc(params.name);
+          return '<b>' + esc(hit) + '</b> · 点击查看推荐';
+        }
+      },
+      geo: {
+        map: 'china',
+        roam: false,
+        zoom: 1.24,
+        center: [104.2, 35.8],
+        itemStyle: {
+          areaColor: '#f4f4f5',
+          borderColor: '#cbd5e1',
+          borderWidth: 0.9
+        },
+        emphasis: {
+          label: { show: true, color: '#1d4ed8', fontSize: 11, fontWeight: 600 },
+          itemStyle: { areaColor: '#dbeafe', borderColor: '#2563eb', borderWidth: 1.2 }
+        },
+        select: { disabled: true }
+      }
+    });
+
+    mapChart.on('click', (params) => {
+      const clean = (params.name || '').replace(/(省|市|自治区|壮族|回族|维吾尔|特别行政区)/g, '');
+      const hit = PROVINCES.find(p => clean.startsWith(p) || p.startsWith(clean));
+      if (!hit) {
+        showToast('暂不支持该地区筛选');
+        return;
+      }
+      // 再次点击已选中的省份则取消选中，切回全国
+      pickProvince(currentProvince === hit ? '' : hit);
+    });
+
+    window.addEventListener('resize', () => mapChart && mapChart.resize());
+    if (currentProvince) updateMapHighlight(currentProvince);
+  } catch (e) {
+    console.warn('轮廓地图加载失败，已降级为省份网格:', e);
+    renderProvinceGrid(box);
+  }
+}
+</script>
+</body>
+</html>
