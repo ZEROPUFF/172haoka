@@ -116,6 +116,12 @@ def site_base():
     return (load_config().get("site") or "").rstrip("/") + "/"
 
 
+# H5 详情接口（h5api.lot-ml.com）走哪个地址。默认直连，服务器出口被拦时
+# 指向中转（如 .../api/<SECRET>/_h5）。
+def h5api_base():
+    return (load_config().get("h5api") or "https://h5api.lot-ml.com").rstrip("/") + "/"
+
+
 def credentials():
     c = load_config()
     return c.get("username", ""), c.get("password", "")
