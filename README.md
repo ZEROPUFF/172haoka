@@ -72,6 +72,16 @@ curl http://127.0.0.1:8123/api/settings                     # 404 = 后台没暴
 
 日志：`docker compose logs -f haoka-web`。
 
+## 一键重新部署（服务器）
+
+删掉旧项目目录、从 `web` 分支重新 clone，保留 `backend/config.json`、`token.json`、`data/`，重建容器并重装定时同步：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ZEROPUFF/172haoka/web/redeploy.sh | bash
+```
+
+旧配置与数据库会先备份到 `~/172haoka-backup/<时间戳>/`。脚本会先 clone 到临时目录、再停旧服务，clone 失败不影响旧服务；`docker compose up` 或健康检查失败时，旧目录会保留为 `~/172haoka-web.old-<时间戳>`。
+
 ## 日常更新
 
 代码更新（本机 `git push` 后，服务器）：
