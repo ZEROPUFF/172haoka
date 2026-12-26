@@ -255,6 +255,16 @@
   }
   .rank-header h2{margin:0 0 4px;font-size:22px;font-weight:800;letter-spacing:-.4px}
   .rank-header p{margin:0;font-size:13px;color:var(--muted)}
+  .rank-updated{
+    display:inline-flex;align-items:center;gap:6px;flex:none;
+    padding:5px 11px;border-radius:999px;
+    background:var(--surface);border:1px solid var(--border);
+    font-size:12px;color:var(--muted);white-space:nowrap;
+  }
+  .rank-updated::before{content:'';width:6px;height:6px;border-radius:50%;background:#22c55e}
+  .rank-updated[hidden]{display:none}
+  .hero-updated{font-size:12px;color:var(--muted);margin:-18px 0 22px}
+  .hero-updated[hidden]{display:none}
 
   .filter-bar{
     background:var(--surface);border:1px solid var(--border);border-radius:16px;
@@ -474,6 +484,8 @@
     .rank-header{margin-bottom:12px;gap:8px}
     .rank-header h2{font-size:19px}
     .rank-header p{font-size:12px;line-height:1.5;margin-top:2px}
+    .rank-updated{font-size:11px;padding:4px 9px}
+    .hero-updated{font-size:11px;margin:-14px 0 16px}
     .filter-bar{padding:10px 12px;gap:9px;border-radius:14px;margin-bottom:14px}
     .filter-group{width:100%;gap:5px;flex-wrap:wrap}
     .filter-label{font-size:11.5px;margin-right:1px}
@@ -562,6 +574,7 @@
         <h2 id="rankTitle">全国高性价比流量卡榜</h2>
         <p>按每元可获得流量（G/元）实时排序，点击地图省份即可快速筛选</p>
       </div>
+      <div class="rank-updated" id="rankUpdated" hidden></div>
     </div>
 
     <div class="filter-bar">
@@ -632,6 +645,7 @@ let currentProvince = '';
 let rawRankItems = [];
 let filterOp = '';
 let filterMaxFee = 0;
+let updatedText = '';
 
 const PROVINCES = ['北京','天津','河北','山西','内蒙古','辽宁','吉林','黑龙江','上海','江苏',
   '浙江','安徽','福建','江西','山东','河南','湖北','湖南','广东','广西','海南','重庆','四川',
@@ -801,6 +815,7 @@ function renderChat() {
         '<div class="hero-badge">实时资费库 · 智能匹配</div>' +
         '<h1>找到最适合你的那张流量卡</h1>' +
         '<p>告诉我你的月租预算、流量需求或收货省份，我来为你对比筛选最新可办套餐</p>' +
+        '<div class="hero-updated" id="heroUpdated"' + (updatedText ? '' : ' hidden') + '>' + esc(updatedText) + '</div>' +
         '<div class="prompt-grid">' +
           QUICK_PROMPTS.map(p =>
             '<button class="prompt-card" onclick="askQuick(\'' + esc(p.t) + '\')">' +
@@ -1009,6 +1024,23 @@ function renderRankCards() {
   }).join('');
 }
 
+function fmtUpdated(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+function setUpdatedAt(iso) {
+  const t = fmtUpdated(iso);
+  updatedText = t ? '数据更新于 ' + t : '';
+  ['rankUpdated', 'heroUpdated'].forEach(id => {
+    const el = $(id);
+    if (el) { el.textContent = updatedText; el.hidden = !updatedText; }
+  });
+}
+
 async function loadRank(province) {
   renderRankSkeleton();
   try {
@@ -1016,6 +1048,7 @@ async function loadRank(province) {
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     rawRankItems = data.items || [];
+    setUpdatedAt(data.updated_at);
     renderRankCards();
   } catch (e) {
     console.error('榜单加载失败:', e);

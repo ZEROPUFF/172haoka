@@ -9,6 +9,8 @@
   area=随机/收货地为归属地 的算全国卡，只要不禁发就留。
 - 城市专属卡（area 是城市）用 CITY_PROVINCE 归到所属省份。
 """
+from datetime import datetime, timezone
+
 from .. import database
 from .retrieve import PROVINCES, CITY_PROVINCE
 
@@ -60,6 +62,33 @@ def _row_out(r):
     }
 
 
+def _iso_utc(value):
+    """库里存的是服务器本地时间（无时区），转成带时区的 ISO，让浏览器按访客时区显示。"""
+    if not value:
+        return ""
+    try:
+        dt = datetime.strptime(str(value)[:19], "%Y-%m-%d %H:%M:%S").astimezone()
+        return dt.astimezone(timezone.utc).isoformat()
+    except Exception:
+        return ""
+
+
+def _latest_update(conn):
+    """数据最近一次成功更新的时间：最后一次成功同步的完成时间，没有日志时退回商品 last_seen。"""
+    try:
+        row = conn.execute(
+            "SELECT finished_at FROM crawl_log "
+            "WHERE status='ok' AND kind='手机卡' "
+            "AND finished_at IS NOT NULL AND finished_at<>'' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        if row and row["finished_at"]:
+            return _iso_utc(row["finished_at"])
+        row = conn.execute("SELECT MAX(last_seen) AS t FROM products").fetchone()
+        return _iso_utc(row["t"] if row else "")
+    except Exception:
+        return ""
+
+
 def get_rank(province=None, limit=TOP_N):
     """返回榜单。province=None 全国榜；否则该省可发榜。"""
     conn = database.get_conn()
@@ -90,6 +119,6 @@ def get_rank(province=None, limit=TOP_N):
         # 性价比降序，同价比流量大的在前
         items.sort(key=lambda x: (-x["ratio"], -x["data_gb"], x["monthly_fee"]))
         return {"province": province or "全国", "total": len(items),
-                "items": items[:limit]}
+                "items": items[:limit], "updated_at": _latest_update(conn)}
     finally:
         conn.close()
