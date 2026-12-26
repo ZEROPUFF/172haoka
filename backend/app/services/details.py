@@ -24,7 +24,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from .. import database
+from .. import config, database
 from . import chunks, common
 
 DETAIL_API = "https://h5api.lot-ml.com/api/PackInfo/Detail?id="
@@ -99,7 +99,7 @@ def fetch_one(sn, retries=RETRIES):
     """抓一张卡的详情，返回 (sections, error)。失败返回 ({}, 错误文本)。"""
     if not sn:
         return {}, "缺少 sn"
-    url = DETAIL_API + urllib.parse.quote(str(sn), safe="")
+    url = config.h5api_base() + "api/PackInfo/Detail?id=" + urllib.parse.quote(str(sn), safe="")
     last = None
     for _ in range(retries + 1):
         try:
@@ -179,15 +179,30 @@ def refresh(changed_ids=None, backfill=True, limit=MAX_PER_RUN, delay=DELAY, con
                "updated": 0, "unchanged": 0, "failed": 0,
                "deferred": len(pending) - len(targets),
                "skipped": len(rows) - len(pending), "errors": []}
+        consec_net = 0
         for i, r in enumerate(targets):
             if i and delay:
                 time.sleep(delay)
+            if i and i % 20 == 0:
+                print("[收尾] 详情 %d/%d（成功 %d，失败 %d）…" %
+                      (i, len(targets), out["added"] + out["updated"] + out["unchanged"], out["failed"]),
+                      flush=True)
             secs, err = fetch_one(r["sn"])
             if err:
                 out["failed"] += 1
                 if len(out["errors"]) < 10:
                     out["errors"].append({"product_id": r["product_id"], "error": err[:160]})
+                # 网络层错误（超时/连不上）连续 5 张就直接中止，别干等几百次超时
+                if err.split(":", 1)[0] in ("TimeoutError", "URLError", "OSError", "socket.timeout", "ConnectionError"):
+                    consec_net += 1
+                    if consec_net >= 5:
+                        out["aborted"] = "连续 %d 张网络失败，已中止（上游不可达？）：%s" % (consec_net, err[:120])
+                        print("[收尾] " + out["aborted"], flush=True)
+                        break
+                else:
+                    consec_net = 0
                 continue
+            consec_net = 0
             if not secs:
                 out["failed"] += 1
                 if len(out["errors"]) < 10:
